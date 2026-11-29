@@ -1,11 +1,20 @@
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1';
+
+export const APP_VERSION = '1.0.1';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
 export const ACTIVITY = { research: '项目研究', writing: '论文写作', review: '投稿返修', reading: '文献阅读' };
+export const RATINGS = {
+  perfect: { name: 'Perfect', symbol: '✦' },
+  good: { name: 'Good', symbol: '✓' },
+  mid: { name: 'Mid', symbol: '◐' },
+  bad: { name: 'Bad', symbol: '×' },
+};
 const dayMs = 86_400_000;
 const beijingOffset = 8 * 3_600_000;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function workspace() {
-  return { version: 1, projects: [], time: [], reflections: {}, timer: null };
+  return { version: 1, projects: [], time: [], reflections: {}, timer: null, ratings: {}, appearance: { ...DEFAULT_APPEARANCE } };
 }
 
 export function today(now = Date.now()) {
@@ -128,6 +137,26 @@ export function entriesForDay(data, date) {
   return data.time.filter(entry => entry.date === date);
 }
 
+export function setRating(data, date, grade) {
+  if (!isDate(date) || date > today() || (grade !== '' && !Object.hasOwn(RATINGS, grade))) {
+    throw new Error('请选择今天或之前的日期及有效评价。');
+  }
+  if (grade) data.ratings[date] = grade;
+  else delete data.ratings[date];
+}
+
+export function ratingTotals(data, period) {
+  const counts = { perfect: 0, good: 0, mid: 0, bad: 0 };
+  let total = 0;
+  for (const [date, rating] of Object.entries(data.ratings)) {
+    if (date.startsWith(period + '-')) {
+      counts[rating] += 1;
+      total += 1;
+    }
+  }
+  return { counts, total };
+}
+
 export function monthEntries(data, month) {
   return data.time.filter(entry => entry.date.slice(0, 7) === month);
 }
@@ -213,7 +242,7 @@ export function parseBackup(raw) {
   if (!object(data) || data.version !== 1 || !Array.isArray(data.projects)
     || !data.projects.every(validProject) || !unique(data.projects)
     || !Array.isArray(data.time) || !object(data.reflections)) {
-    throw new Error('文件不是可恢复的 V1.0 工作台备份。');
+    throw new Error('这个文件不是科研工作台的整库备份。');
   }
   const ids = new Set(data.projects.map(project => project.id));
   const metadata = entry => object(entry) && ids.has(entry.project)
@@ -227,5 +256,11 @@ export function parseBackup(raw) {
       || data.timer.started < Date.UTC(2000, 0, 1) || data.timer.started > Date.now()))) {
     throw new Error('备份中的时长、计时器或复盘记录无效。');
   }
-  return data;
+  const ratings = data.ratings === undefined ? {} : data.ratings;
+  const appearance = data.appearance === undefined ? { ...DEFAULT_APPEARANCE } : data.appearance;
+  if (!object(ratings) || !Object.entries(ratings).every(([date, rating]) => isDate(date)
+    && typeof rating === 'string' && Object.hasOwn(RATINGS, rating)) || !isAppearance(appearance)) {
+    throw new Error('备份中的每日评价或主题设置无效。');
+  }
+  return { ...data, ratings, appearance };
 }

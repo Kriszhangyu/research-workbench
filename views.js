@@ -1,7 +1,7 @@
 import {
-  ACTIVITY, STATUS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
-  folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration,
-} from './model.js';
+  ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
+  folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
+} from './model.js?v=1.0.1';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
@@ -35,7 +35,7 @@ export function roundLabel(index) {
 }
 
 function header(title, description, actions = '') {
-  return `<div class="page-utilities button-row">${link('数据与备份', 'data')}</div>
+  return `<div class="page-utilities button-row">${link('外观与主题', 'appearance')}${link('数据与备份', 'data')}</div>
     <header class="page-title"><div><h1>${title}</h1><p>${description}</p></div>
     <div class="button-row">${actions}</div></header>`;
 }
@@ -257,9 +257,43 @@ function ranking(data, entries, title) {
     : '<p class="hint">还没有时长记录。</p>'}</section>`;
 }
 
-function calendar(entries, ui) {
+function ratingBadge(grade) {
+  const rating = RATINGS[grade];
+  if (!rating) return '';
+  return `<span class="rating-badge" data-grade="${grade}"><span aria-hidden="true">${rating.symbol}</span>${rating.name}</span>`;
+}
+
+function dayRating(date, grade) {
+  const available = date <= today();
+  const choices = Object.entries(RATINGS).map(([key, rating]) => `<button type="button" class="rating-choice"
+    data-action="rate-day" data-grade="${key}" ${asDate(date)} aria-pressed="${key === grade}" ${available ? '' : 'disabled'}>
+    <span class="rating-symbol" aria-hidden="true">${rating.symbol}</span><span>${rating.name}</span></button>`).join('');
+  return `<section class="panel rating-panel"><div class="section-head"><div><h3>每日评价</h3>
+    <p class="hint">${available ? '给这一天的科研状态选一个等级。' : '到这一天再给它评分。'}</p></div>
+    ${grade && available ? link('取消评价', 'rate-day', `data-grade="" ${asDate(date)}`) : ''}</div>
+    <div class="rating-choices" role="group" aria-label="选择每日评价">${choices}</div></section>`;
+}
+
+const percentage = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+
+function ratingBar({ counts, total }) {
+  return `<div class="rating-bar" aria-hidden="true">${Object.entries(counts).filter(([, count]) => count)
+    .map(([grade, count]) => `<span data-grade="${grade}" style="flex-grow:${count}"></span>`).join('')}</div>`;
+}
+
+function ratingOverview(summary, title) {
+  const { counts, total } = summary;
+  return `<section class="panel"><div class="section-head"><h3>${title}</h3><span class="metadata">已评价 ${total} 天</span></div>
+    <p class="hint">占比按已评价天数计算。</p>
+    ${ratingBar(summary)}
+    <ul class="rating-summary">${Object.entries(counts).map(([grade, count]) => `<li>${ratingBadge(grade)}
+      <span>${count} 天</span><strong>${total ? percentage.format(count * 100 / total) + '%' : '—'}</strong></li>`).join('')}</ul></section>`;
+}
+
+function calendar(entries, ui, ratings) {
   const grouped = new Map();
   for (const entry of entries) grouped.set(entry.date, (grouped.get(entry.date) ?? 0) + entry.seconds);
+  const current = today();
   const labels = ['一', '二', '三', '四', '五', '六', '日'].map(day => `<span class="weekday">${day}</span>`).join('');
   const days = calendarDays(ui.month).map(date => {
     if (!date) return '<span></span>';
@@ -267,9 +301,12 @@ function calendar(entries, ui) {
     const level = seconds === undefined ? 'empty' : seconds === 0 ? 'zero'
       : seconds < 3_600 ? 'one' : seconds < 7_200 ? 'two' : seconds < 10_800 ? 'three' : 'four';
     const duration = seconds === undefined ? '无记录' : formatDuration(seconds);
+    const grade = ratings[date];
+    const rating = RATINGS[grade];
     return `<button type="button" class="calendar-day" data-action="select-calendar" ${asDate(date)}
-      data-level="${level}" data-today="${date === today()}" aria-pressed="${date === ui.reviewDate}"
-      aria-label="${date}，${duration}">${Number(date.slice(-2))}
+      data-level="${level}" data-today="${date === current}" aria-pressed="${date === ui.reviewDate}"
+      aria-label="${date}，${duration}${rating ? '，评价 ' + rating.name : ''}">${Number(date.slice(-2))}
+      ${rating ? `<span class="calendar-rating" data-grade="${grade}" aria-hidden="true">${rating.symbol}</span>` : ''}
       ${seconds === undefined ? '' : `<span>${formatDuration(seconds, true)}</span>`}</button>`;
   }).join('');
   const [year, month] = ui.month.split('-');
@@ -277,7 +314,7 @@ function calendar(entries, ui) {
     ${button('‹', 'step-month', 'data-offset="-1" aria-label="上个月"', 'date-step')}
     <h2>${year}年${Number(month)}月</h2>
     ${button('›', 'step-month', 'data-offset="1" aria-label="下个月"', 'date-step')}
-    </div><div class="calendar">${labels}${days}</div><p class="hint">蓝色越深，当日科研时长越长。</p></section>`;
+    </div><div class="calendar">${labels}${days}</div><p class="hint">颜色深浅表示用时，右上角符号表示当天评价。</p></section>`;
 }
 
 function renderMonth(data, ui) {
@@ -287,13 +324,32 @@ function renderMonth(data, ui) {
   return `<div class="stack">
     <section class="panel stats"><div><h3>本月科研时长</h3><strong class="stat-value">${formatDuration(secondsOf(entries))}</strong></div>
       <div class="support-stat"><span class="metadata">科研天数</span><strong class="stat-value">${days} 天</strong></div></section>
-    <div class="month-layout">${calendar(entries, ui)}
-      <div class="stack"><section class="panel"><h3>${localDate(ui.reviewDate)}</h3>
+    <div class="month-layout">${calendar(entries, ui, data.ratings)}
+      <div class="stack"><section class="panel"><div class="section-head"><h3>${localDate(ui.reviewDate)}</h3>
+        ${ratingBadge(data.ratings[ui.reviewDate])}</div>
         <strong class="stat-value">${picked.length ? formatDuration(secondsOf(picked)) : '—'}</strong>
-        ${!picked.length ? '<p class="hint">这一天还没有记录。</p>' : ''}
+        ${!picked.length ? '<p class="hint">这一天还没有时长记录。</p>' : ''}
         ${link('查看当日明细', 'review-view', 'data-view="day"')}</section>
+        ${ratingOverview(ratingTotals(data, ui.month), '月度评价占比')}
         ${ranking(data, entries, '项目用时排行')}</div>
     </div></div>`;
+}
+
+function renderYear(data, ui) {
+  const year = ui.year;
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const month = index + 1;
+    const period = year + '-' + String(month).padStart(2, '0');
+    const summary = ratingTotals(data, period);
+    return `<button class="year-month" type="button" data-action="open-month" data-month="${period}">
+      <strong>${month} 月</strong><span class="metadata">${summary.total} 天已评价</span>${ratingBar(summary)}</button>`;
+  }).join('');
+  return `<div class="stack"><section class="panel"><div class="month-head">
+    ${button('‹', 'step-year', 'data-offset="-1" aria-label="上一年"', 'date-step')}
+    <h2>${year} 年</h2>
+    ${button('›', 'step-year', 'data-offset="1" aria-label="下一年"', 'date-step')}</div>
+    <div class="year-months">${months}</div></section>
+    ${ratingOverview(ratingTotals(data, String(year)), '年度评价占比')}</div>`;
 }
 
 function renderDay(data, ui) {
@@ -305,6 +361,7 @@ function renderDay(data, ui) {
     <div><h3>当日科研时长</h3><strong class="stat-value">${formatDuration(secondsOf(entries))}</strong>
     ${entries.length ? '' : '<p class="hint">这一天还没有时长记录。</p>'}</div>
     ${dateToolbar(date, 'day')}</section>
+    ${dayRating(date, data.ratings[date])}
     <div class="month-layout"><div class="stack">
       <section class="panel"><h3>时长明细</h3>
       ${entries.length ? `<ul class="entry-list">${entries.map(entry => `<li><div>
@@ -324,11 +381,12 @@ function renderDay(data, ui) {
 }
 
 export function renderReview(data, ui) {
+  const views = [['day', '日视图'], ['month', '月视图'], ['year', '年视图']];
   const toggle = `<div class="segmented-control" role="group" aria-label="复盘视图">
-    ${button('日视图', 'review-view', `data-view="day" aria-pressed="${ui.reviewView === 'day'}"`)}
-    ${button('月视图', 'review-view', `data-view="month" aria-pressed="${ui.reviewView === 'month'}"`)}</div>`;
+    ${views.map(([key, label]) => button(label, 'review-view', `data-view="${key}" aria-pressed="${ui.reviewView === key}"`)).join('')}</div>`;
+  const report = { day: renderDay, month: renderMonth, year: renderYear };
   return header('复盘', '看清每天投入了多少时间，以及时间用在了哪里。',
-    timerButton(data.timer) + button('补记时长', 'edit-time', '', 'primary'))
-    + `<div class="section-head review-toggle">${toggle}</div>`
-    + (ui.reviewView === 'day' ? renderDay(data, ui) : renderMonth(data, ui));
+    timerButton(data.timer) + button('补记时长', 'edit-time'))
+    + `<div class="section-head review-toggle">${toggle}${button('给今天打分', 'rate-today', '', 'primary')}</div>`
+    + report[ui.reviewView](data, ui);
 }

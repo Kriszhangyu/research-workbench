@@ -1,11 +1,12 @@
 import {
-  ACTIVITY, STATUS, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
-  setProgress, promoteIdea, saveNote, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-} from './model.js';
+  ACTIVITY, STATUS, RATINGS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
+  setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
+} from './model.js?v=1.0.1';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js';
+} from './views.js?v=1.0.1';
 
 const STORAGE = 'daily-phd-research-workbench.v1';
 const main = document.querySelector('#main');
@@ -19,7 +20,8 @@ function initialUI() {
   const date = today();
   return {
     page: currentPage(), folder: 'initial', completedTab: 'submissions', reviewView: 'month',
-    noteDate: date, reviewDate: date, month: date.slice(0, 7), project: {}, mobileDetail: false,
+    noteDate: date, reviewDate: date, month: date.slice(0, 7), year: Number(date.slice(0, 4)),
+    project: {}, mobileDetail: false,
   };
 }
 
@@ -27,6 +29,7 @@ let ui = initialUI();
 let data = workspace();
 let storageError = false;
 let toastTimer;
+let pageMotion;
 
 function readStorage() {
   const previous = localStorage.getItem(STORAGE);
@@ -66,13 +69,19 @@ function findProject(dataset, id) {
   return project;
 }
 
-function render({ focus = false } = {}) {
+function render({ focus = false, animate = false } = {}) {
+  paintAppearance(data.appearance);
   navigation.innerHTML = nav(ui.page);
   const buttonInFocus = !dialog.open && main.contains(document.activeElement)
     && document.activeElement.matches('button[data-action]') ? document.activeElement : null;
   main.innerHTML = (storageError
     ? '<p class="storage-alert" role="alert">本机数据暂时无法读取。可以从「数据与备份」导出原始数据或恢复备份。</p>'
     : '') + renderers[ui.page](data, ui);
+  if (animate && data.appearance.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    pageMotion?.cancel();
+    pageMotion = main.animate([{ opacity: .82, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 200, easing: 'cubic-bezier(.2,.7,.25,1)' });
+  }
   if (focus) main.focus({ preventScroll: true });
   else if (buttonInFocus) {
     [...main.querySelectorAll('button[data-action]')].find(item =>
@@ -87,7 +96,7 @@ function navigate(page) {
     history.pushState(null, '', '#' + page);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
-  render({ focus: true });
+  render({ focus: true, animate: true });
 }
 
 function notify(message) {
@@ -138,6 +147,7 @@ function form(title, fields, submit, onSave, description = '') {
       submitButton.disabled = false;
     }
   });
+  return node;
 }
 
 function projectForm(kind, existing = null) {
@@ -315,6 +325,88 @@ function reflectionForm() {
   }, date);
 }
 
+function themeForm() {
+  const draft = { ...data.appearance };
+  const options = Object.entries(THEMES);
+  const fields = `<div class="field"><span>配色预设</span><div class="theme-presets" role="group" aria-label="配色预设">
+    ${options.map(([key, preset]) => `<button type="button" class="theme-preset" data-preset="${key}"
+      aria-pressed="false" style="--swatch-base:${preset.background};--swatch-accent:${preset.accent}">
+      <span aria-hidden="true"></span>${preset.label}</button>`).join('')}</div></div>
+    <div class="theme-colors">
+      <label class="field">背景色<input type="color" name="background" value="${draft.background}"></label>
+      <label class="field">强调色<input type="color" name="accent" value="${draft.accent}"></label>
+    </div>
+    <label class="field"><span>卡片透明度 <output name="transparencyLabel">${draft.transparency}%</output></span>
+      <input type="range" name="transparency" min="0" max="30" step="1" value="${draft.transparency}"></label>
+    <div class="field"><label>自定义背景图片
+      <input type="file" name="wallpaper" accept="image/png,image/jpeg,image/webp"></label>
+      <div class="section-head"><span class="metadata" data-wallpaper-status></span>
+        <button type="button" class="text-button" data-wallpaper-remove>移除背景图片</button></div></div>
+    <label class="checkbox"><input type="checkbox" name="motion" ${draft.motion ? 'checked' : ''}>启用轻微界面动效</label>`;
+  const editor = form('外观与主题', fields, '保存主题', () => {
+    changeData(next => { next.appearance = draft; });
+    return () => { render(); notify('主题已保存'); };
+  }, '修改时会实时预览。主题随这份工作台数据保存。');
+  const picker = editor.elements.wallpaper;
+  const remove = editor.querySelector('[data-wallpaper-remove]');
+  const submit = editor.querySelector('[type="submit"]');
+  const error = editor.querySelector('.dialog-error');
+
+  function preview() {
+    paintAppearance(draft);
+    editor.elements.background.value = draft.background;
+    editor.elements.accent.value = draft.accent;
+    editor.elements.transparencyLabel.value = draft.transparency + '%';
+    editor.querySelector('[data-wallpaper-status]').textContent = draft.wallpaper ? '已应用背景图片' : 'PNG、JPG 或 WebP，最大 15 MB';
+    remove.hidden = !draft.wallpaper;
+    editor.querySelectorAll('[data-preset]').forEach(control => {
+      const preset = THEMES[control.dataset.preset];
+      control.setAttribute('aria-pressed', preset.background === draft.background && preset.accent === draft.accent);
+    });
+  }
+  editor.addEventListener('click', event => {
+    const control = event.target.closest('[data-preset]');
+    if (control) {
+      const { background, accent } = THEMES[control.dataset.preset];
+      Object.assign(draft, { background, accent });
+      preview();
+    }
+  });
+  editor.addEventListener('input', event => {
+    const control = event.target;
+    if (control.name === 'transparency') draft.transparency = Number(control.value);
+    else if (control.name === 'motion') draft.motion = control.checked;
+    else if (['background', 'accent'].includes(control.name)) draft[control.name] = control.value;
+    else return;
+    preview();
+  });
+  remove.addEventListener('click', () => {
+    draft.wallpaper = '';
+    picker.value = '';
+    error.textContent = '';
+    preview();
+  });
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    submit.disabled = picker.disabled = remove.disabled = true;
+    error.textContent = '';
+    try {
+      const wallpaper = await prepareWallpaper(file);
+      if (dialog.open && dialog.contains(editor)) {
+        draft.wallpaper = wallpaper;
+        preview();
+      }
+    } catch (reason) {
+      error.textContent = reason.message || '无法读取这张背景图片。';
+    } finally {
+      submit.disabled = picker.disabled = remove.disabled = false;
+      picker.value = '';
+    }
+  });
+  preview();
+}
+
 function download(filename, content, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const anchor = document.createElement('a');
@@ -336,14 +428,25 @@ function backup() {
     return;
   }
   download('科研工作台-整库备份-' + today() + '.json', JSON.stringify({
-    format: 'research-workbench', exportedAt: new Date().toISOString(), data: readStorage(),
+    format: 'research-workbench', appVersion: APP_VERSION, exportedAt: new Date().toISOString(), data: readStorage(),
   }, null, 2));
+  const message = '已开始下载备份文件，请查看浏览器的下载列表。';
+  const feedback = dialog.querySelector('[data-backup-feedback]');
+  if (feedback) feedback.textContent = message;
+  else notify(message);
+}
+
+function backupSummary(dataset) {
+  const notes = dataset.projects.reduce((total, project) => total + Object.keys(project.notes).length, 0);
+  const ratings = Object.keys(dataset.ratings).length;
+  return `<ul class="backup-summary"><li><strong>${dataset.projects.length}</strong> 项目和想法</li>
+    <li><strong>${notes}</strong> 日卡</li><li><strong>${ratings}</strong> 每日评价</li>
+    <li><strong>${dataset.time.length}</strong> 时长记录</li></ul>`;
 }
 
 function restoreForm() {
-  form('恢复整库备份', '<label class="field">选择备份文件<input type="file" name="backup" accept=".json,application/json" required></label>'
-    + '<label class="checkbox"><input type="checkbox" required> 我确认用此备份替换当前浏览器中的工作台数据</label>',
-  '恢复数据', async (_, values) => {
+  form('从备份恢复记录', '<label class="field">选择备份文件<input type="file" name="backup" accept=".json,application/json" required></label>',
+  '查看备份内容', async (_, values) => {
     const file = values.get('backup');
     if (!file?.size) throw new Error('请选择一份备份文件。');
     let restored;
@@ -352,18 +455,37 @@ function restoreForm() {
     } catch (error) {
       throw new Error(error instanceof SyntaxError ? '无法读取这份 JSON 备份。' : error.message);
     }
-    save(restored);
-    ui = initialUI();
-    return () => { render(); notify('整库备份已恢复'); };
-  }, '恢复会替换当前记录。建议先导出一份现有备份。');
+    return () => restorePreview(restored, file.name);
+  }, '找到先前下载的「科研工作台-整库备份」JSON 文件。选好后可以先核对内容，再决定是否恢复。');
+}
+
+function restorePreview(restored, filename) {
+  form('核对备份后恢复',
+    `<div class="backup-step"><strong>${esc(filename)}</strong>${backupSummary(restored)}</div>
+    <div class="backup-step backup-warning"><strong>恢复会替换当前入口的数据</strong>
+    ${storageError ? '' : backupSummary(data)}
+    ${button(storageError ? '下载当前原始数据' : '先下载当前备份', 'backup')}
+    <p data-backup-feedback role="status"></p></div>`,
+    '确认恢复', () => {
+      save(restored);
+      ui = initialUI();
+      return () => { render(); notify('已从备份恢复记录和主题'); };
+    });
 }
 
 function dataDialog() {
   dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">数据与备份</h2>
-    <p>项目、每日卡片、投稿及科研时长保存在当前浏览器。更换设备或浏览器时，可用整库备份恢复。</p>
-    <div class="button-row">${button(storageError ? '导出原始数据' : '导出整库备份', 'backup', '', 'primary')}
-    ${button('导入并恢复', 'restore')}${button('关闭', 'dismiss')}</div></div>`;
-  dialog.showModal();
+    <p>你的数据保存在这个浏览器里。换电脑、换浏览器或清理站点数据前，请先下载备份。</p>
+    ${storageError ? '' : backupSummary(data)}
+    <section class="backup-step"><h3>下载一份备份</h3>
+      <p>生成一个 JSON 文件，包含项目、日卡、评价、投稿、时长和主题。下载后可把文件复制到 E 盘的「数据备份」文件夹。</p>
+      ${button(storageError ? '下载原始数据' : '下载备份文件', 'backup', '', 'primary')}
+      <p data-backup-feedback role="status"></p></section>
+    <section class="backup-step"><h3>用备份找回记录</h3>
+      <p>在新的浏览器里选择之前下载的 JSON。核对内容后确认恢复，备份会替换该入口现有的数据。</p>
+      ${button('选择备份文件', 'restore')}</section>
+    <div class="button-row dialog-actions">${button('关闭', 'dismiss')}</div></div>`;
+  if (!dialog.open) dialog.showModal();
 }
 
 function exportProject(project) {
@@ -381,6 +503,7 @@ function pickDate(date, context, repaint = true) {
   else {
     ui.reviewDate = date;
     ui.month = date.slice(0, 7);
+    ui.year = Number(date.slice(0, 4));
   }
   if (repaint) render();
 }
@@ -423,7 +546,18 @@ document.addEventListener('click', event => {
       case 'add-submission': submissionForm(project); break;
       case 'submission-status': statusForm(project, args.status); break;
       case 'round': roundForm(project, args.round); break;
-      case 'review-view': ui.reviewView = args.view; render(); break;
+      case 'review-view': ui.reviewView = args.view; render({ animate: true }); break;
+      case 'rate-today':
+        ui.reviewView = 'day';
+        pickDate(today(), 'day', false);
+        render({ animate: true });
+        (main.querySelector('.rating-choice[aria-pressed="true"]') ?? main.querySelector('.rating-choice'))?.focus();
+        break;
+      case 'rate-day':
+        changeData(next => setRating(next, args.date, args.grade));
+        render();
+        notify(args.grade ? '已记录 ' + RATINGS[args.grade].name : '已取消这一天的评价');
+        break;
       case 'select-calendar': pickDate(args.date, 'day'); break;
       case 'step-day': pickDate(args.date, args.context); break;
       case 'step-month': {
@@ -431,6 +565,15 @@ document.addEventListener('click', event => {
         pickDate(month === today().slice(0, 7) ? today() : month + '-01', 'day');
         break;
       }
+      case 'step-year':
+        ui.year = Math.min(9999, Math.max(1000, ui.year + Number(args.offset)));
+        render({ animate: true });
+        break;
+      case 'open-month':
+        ui.reviewView = 'month';
+        pickDate(args.month === today().slice(0, 7) ? today() : args.month + '-01', 'day', false);
+        render({ animate: true });
+        break;
       case 'edit-time': timeForm(data.time.find(entry => entry.id === args.entry)); break;
       case 'start-timer': timeForm(null, true); break;
       case 'stop-timer':
@@ -440,6 +583,7 @@ document.addEventListener('click', event => {
         break;
       case 'reflection': reflectionForm(); break;
       case 'data': dataDialog(); break;
+      case 'appearance': themeForm(); break;
       case 'backup': backup(); break;
       case 'restore': restoreForm(); break;
       case 'dismiss': closeDialog(); break;
@@ -458,7 +602,7 @@ window.addEventListener('hashchange', () => {
   if (ui.page === page) return;
   ui.page = page;
   ui.mobileDetail = false;
-  render({ focus: true });
+  render({ focus: true, animate: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
 window.addEventListener('storage', event => {
@@ -467,6 +611,7 @@ window.addEventListener('storage', event => {
 dialog.addEventListener('cancel', event => {
   if (dialog.querySelector('button[type="submit"]:disabled')) event.preventDefault();
 });
+dialog.addEventListener('close', () => paintAppearance(data.appearance));
 
 load();
 render();
