@@ -1,0 +1,231 @@
+export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
+export const ACTIVITY = { research: '项目研究', writing: '论文写作', review: '投稿返修', reading: '文献阅读' };
+const dayMs = 86_400_000;
+const beijingOffset = 8 * 3_600_000;
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+export function workspace() {
+  return { version: 1, projects: [], time: [], reflections: {}, timer: null };
+}
+
+export function today(now = Date.now()) {
+  return new Date(now + beijingOffset).toISOString().slice(0, 10);
+}
+
+export function shiftDay(date, days) {
+  return new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
+}
+
+export function shiftMonth(month, offset) {
+  const date = new Date(month + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 7);
+}
+
+export function isDate(value) {
+  return typeof value === 'string' && datePattern.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+export function id() {
+  return globalThis.crypto.randomUUID();
+}
+
+export function makeProject(kind, title, summary, date = today()) {
+  return {
+    id: id(), kind, title: title.trim(), summary: summary.trim(),
+    progress: 0, created: date, updated: date, finished: null, idea: null,
+    notes: {}, submissions: [],
+  };
+}
+
+export function currentSubmission(project) {
+  return project.submissions.at(-1);
+}
+
+export function canSubmit(project) {
+  const submission = currentSubmission(project);
+  return Boolean(project.finished) && (!submission || submission.status === 'rejected');
+}
+
+export function folderOf(project) {
+  const status = currentSubmission(project)?.status;
+  if (status === 'review') return 'review';
+  if (status === 'accepted') return 'accepted';
+  return 'initial';
+}
+
+export function setProgress(project, percent, date = today()) {
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100 || project.finished) {
+    throw new Error('进度应为 0 至 100 的整数。');
+  }
+  project.progress = percent;
+  project.updated = date;
+  if (project.kind === 'active' && percent === 100) project.finished = date;
+}
+
+export function promoteIdea(project, date = today()) {
+  if (project.kind !== 'idea') throw new Error('该想法已经转为在研。');
+  project.idea = { maturity: project.progress, promoted: date };
+  project.kind = 'active';
+  project.progress = 0;
+  project.updated = date;
+}
+
+export function saveNote(project, date, note) {
+  if (!isDate(date)) throw new Error('请选择有效的日期。');
+  project.notes[date] = { kind: project.notes[date]?.kind ?? project.kind, ...note };
+  project.updated = today();
+}
+
+export function addSubmission(project, journal, date) {
+  if (!canSubmit(project)) throw new Error('请先处理当前投稿。');
+  if (!journal.trim() || !isDate(date)) throw new Error('请输入期刊名称和投稿日期。');
+  const previous = currentSubmission(project);
+  if (previous && date < previous.events.at(-1).date) {
+    throw new Error('改投日期应在上次拒稿日期之后。');
+  }
+  project.submissions.push({
+    id: id(), journal: journal.trim(), date, status: 'submitted',
+    events: [{ status: 'submitted', date }], rounds: [],
+  });
+}
+
+export function setStatus(submission, status, date) {
+  const allowed = { submitted: ['review', 'accepted', 'rejected'], review: ['accepted', 'rejected'] };
+  if (!allowed[submission.status]?.includes(status)) throw new Error('这一步无法从当前状态执行。');
+  if (!isDate(date) || date < submission.events.at(-1).date
+    || submission.rounds.some(round => date < round.received || (round.sent && date < round.sent))) {
+    throw new Error('状态日期应在本次投稿已有记录之后。');
+  }
+  submission.status = status;
+  submission.events.push({ status, date });
+}
+
+export function saveRound(submission, roundId, details) {
+  if (submission.status !== 'review') throw new Error('外审中的投稿可以记录返修。');
+  const rounds = submission.rounds;
+  const index = roundId ? rounds.findIndex(round => round.id === roundId) : rounds.length;
+  const previous = rounds[index - 1];
+  const following = rounds[index + 1];
+  const reviewDate = submission.events.find(event => event.status === 'review').date;
+  const { received, due, sent } = details;
+  if (index < 0 || !isDate(received) || received < reviewDate
+    || (previous && (!previous.sent || received < previous.sent))
+    || (due && (!isDate(due) || due < received))
+    || (sent && (!isDate(sent) || sent < received))
+    || (following && (!sent || sent > following.received))) {
+    throw new Error('请按外审、收到返修、提交返修的顺序填写日期。');
+  }
+  rounds[index] = { id: roundId || id(), ...details };
+}
+
+export function secondsOf(entries) {
+  return entries.reduce((sum, entry) => sum + entry.seconds, 0);
+}
+
+export function entriesForDay(data, date) {
+  return data.time.filter(entry => entry.date === date);
+}
+
+export function monthEntries(data, month) {
+  return data.time.filter(entry => entry.date.slice(0, 7) === month);
+}
+
+export function byProject(entries) {
+  const grouped = new Map();
+  for (const entry of entries) {
+    grouped.set(entry.project, (grouped.get(entry.project) ?? 0) + entry.seconds);
+  }
+  return [...grouped].sort((left, right) => right[1] - left[1]);
+}
+
+export function addTime(data, entry) {
+  if (!isDate(entry.date) || !Object.hasOwn(ACTIVITY, entry.activity)
+    || !data.projects.some(project => project.id === entry.project)
+    || !Number.isInteger(entry.seconds) || entry.seconds < 0 || entry.seconds > 86_400) {
+    throw new Error('请填写有效的项目、日期和时长，单条记录最多 24 小时。');
+  }
+  const index = data.time.findIndex(item => item.id === entry.id);
+  if (index < 0) data.time.push({ ...entry, id: id() });
+  else data.time[index] = entry;
+}
+
+export function stopTimer(data, ended = Date.now()) {
+  if (!data.timer) throw new Error('当前没有正在运行的计时。');
+  const { started, ...metadata } = data.timer;
+  let start = Math.floor(started / 1_000) * 1_000;
+  const end = Math.max(start + 1_000, Math.floor(ended / 1_000) * 1_000);
+  while (start < end) {
+    const date = today(start);
+    const midnight = Date.parse(shiftDay(date, 1) + 'T00:00:00+08:00');
+    const next = Math.min(end, midnight);
+    addTime(data, { ...metadata, date, seconds: (next - start) / 1_000 });
+    start = next;
+  }
+  data.timer = null;
+}
+
+export function calendarDays(month) {
+  const first = month + '-01';
+  const mondayOffset = (new Date(first).getUTCDay() + 6) % 7;
+  const dayCount = (Date.parse(shiftMonth(month, 1) + '-01') - Date.parse(first)) / dayMs;
+  const slots = Math.ceil((dayCount + mondayOffset) / 7) * 7;
+  return Array.from({ length: slots }, (_, index) => {
+    const number = index - mondayOffset + 1;
+    return number > 0 && number <= dayCount ? shiftDay(first, number - 1) : null;
+  });
+}
+
+export function formatDuration(seconds, compact = false) {
+  if (!seconds) return '0 h';
+  const minutes = Math.floor(seconds / 60) % 60;
+  const hours = Math.floor(seconds / 3_600);
+  if (compact && hours) return hours + ':' + String(minutes).padStart(2, '0');
+  return [hours ? hours + ' h' : '', minutes ? minutes + ' m' : '',
+    seconds % 60 && (!compact || !minutes) ? seconds % 60 + ' 秒' : ''].filter(Boolean).join(' ');
+}
+
+export function parseBackup(raw) {
+  const parsed = JSON.parse(raw);
+  const data = parsed?.format === 'research-workbench' ? parsed.data : parsed;
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const strings = (...values) => values.every(value => typeof value === 'string');
+  const optionalDate = value => value === '' || isDate(value);
+  const percent = value => Number.isInteger(value) && value >= 0 && value <= 100;
+  const unique = items => new Set(items.map(item => item.id)).size === items.length;
+  const validRound = round => object(round) && strings(round.id, round.comments)
+    && isDate(round.received) && optionalDate(round.due) && optionalDate(round.sent);
+  const validSubmission = item => object(item) && strings(item.id, item.journal)
+    && isDate(item.date) && Array.isArray(item.events) && item.events.length > 0
+    && item.events.every(event => object(event) && isDate(event.date) && Object.hasOwn(STATUS, event.status))
+    && item.events[0].status === 'submitted' && item.events.at(-1).status === item.status
+    && (item.status !== 'review' || item.events.some(event => event.status === 'review'))
+    && Array.isArray(item.rounds) && item.rounds.every(validRound) && unique(item.rounds);
+  const validProject = project => object(project) && strings(project.id, project.title, project.summary)
+    && ['active', 'idea'].includes(project.kind) && percent(project.progress)
+    && isDate(project.created) && isDate(project.updated)
+    && (project.finished === null || (project.kind === 'active' && project.progress === 100 && isDate(project.finished)))
+    && (project.idea === null || (object(project.idea) && percent(project.idea.maturity) && isDate(project.idea.promoted)))
+    && object(project.notes) && Object.entries(project.notes).every(([date, note]) => isDate(date)
+      && object(note) && ['active', 'idea'].includes(note.kind) && strings(note.advance, note.blocker, note.next))
+    && Array.isArray(project.submissions) && project.submissions.every(validSubmission) && unique(project.submissions);
+  if (!object(data) || data.version !== 1 || !Array.isArray(data.projects)
+    || !data.projects.every(validProject) || !unique(data.projects)
+    || !Array.isArray(data.time) || !object(data.reflections)) {
+    throw new Error('文件不是可恢复的 V1.0 工作台备份。');
+  }
+  const ids = new Set(data.projects.map(project => project.id));
+  const metadata = entry => object(entry) && ids.has(entry.project)
+    && Object.hasOwn(ACTIVITY, entry.activity) && strings(entry.description);
+  if (!data.time.every(entry => metadata(entry) && strings(entry.id) && isDate(entry.date)
+    && Number.isInteger(entry.seconds) && entry.seconds >= 0 && entry.seconds <= 86_400)
+    || !unique(data.time)
+    || !Object.entries(data.reflections).every(([date, note]) => isDate(date)
+      && object(note) && strings(note.advance, note.next))
+    || (data.timer !== null && (!metadata(data.timer) || !Number.isSafeInteger(data.timer.started)
+      || data.timer.started < Date.UTC(2000, 0, 1) || data.timer.started > Date.now()))) {
+    throw new Error('备份中的时长、计时器或复盘记录无效。');
+  }
+  return data;
+}
