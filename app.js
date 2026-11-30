@@ -1,12 +1,12 @@
 import {
   ACTIVITY, STATUS, RATINGS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-} from './model.js?v=1.0.1';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1';
+} from './model.js?v=1.0.1-r2';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r2';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.0.1';
+} from './views.js?v=1.0.1-r2';
 
 const STORAGE = 'daily-phd-research-workbench.v1';
 const main = document.querySelector('#main');
@@ -71,7 +71,12 @@ function findProject(dataset, id) {
 
 function render({ focus = false, animate = false } = {}) {
   paintAppearance(data.appearance);
-  navigation.innerHTML = nav(ui.page);
+  const currentLink = navigation.querySelector('[aria-current="page"]');
+  const nextLink = navigation.querySelector('a[href="#' + ui.page + '"]');
+  if (currentLink !== nextLink) {
+    currentLink?.removeAttribute('aria-current');
+    nextLink?.setAttribute('aria-current', 'page');
+  }
   const buttonInFocus = !dialog.open && main.contains(document.activeElement)
     && document.activeElement.matches('button[data-action]') ? document.activeElement : null;
   main.innerHTML = (storageError
@@ -614,6 +619,7 @@ dialog.addEventListener('cancel', event => {
 dialog.addEventListener('close', () => paintAppearance(data.appearance));
 
 load();
+navigation.innerHTML = nav();
 render();
 setInterval(() => {
   const timer = main.querySelector('[data-running="true"]');

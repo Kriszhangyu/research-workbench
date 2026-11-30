@@ -1,4 +1,4 @@
-import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1';
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r2';
 
 export const APP_VERSION = '1.0.1';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };

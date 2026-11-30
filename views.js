@@ -1,7 +1,7 @@
 import {
   ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
   folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
-} from './model.js?v=1.0.1';
+} from './model.js?v=1.0.1-r2';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
@@ -20,9 +20,9 @@ const link = (label, action, attrs = '', style = '') =>
 const asProject = project => `data-project="${esc(project.id)}"`;
 const asDate = date => `data-date="${date}"`;
 
-export function nav(current) {
-  return Object.entries(NAV).map(([key, [label, icon]]) => `<a class="nav-link" href="#${key}"
-    ${key === current ? 'aria-current="page"' : ''}><span class="icon icon-${key}" aria-hidden="true">${icon}</span>${label}</a>`).join('');
+export function nav() {
+  return Object.entries(NAV).map(([key, [label, icon]]) => `<a class="nav-link" href="#${key}">
+    <span class="icon icon-${key}" aria-hidden="true">${icon}</span>${label}</a>`).join('');
 }
 
 function localDate(date) {
