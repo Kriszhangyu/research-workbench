@@ -1,4 +1,4 @@
-import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r3';
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r4';
 
 export const APP_VERSION = '1.0.1';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
@@ -258,11 +258,13 @@ export function parseBackup(raw) {
   }
   const ratings = data.ratings === undefined ? {} : data.ratings;
   const originalAppearance = data.appearance;
+  const originalScope = originalAppearance?.backgroundScope;
   const appearance = originalAppearance === undefined ? { ...DEFAULT_APPEARANCE }
     : object(originalAppearance) ? {
       wallpaperTransparency: DEFAULT_APPEARANCE.wallpaperTransparency,
-      backgroundScope: DEFAULT_APPEARANCE.backgroundScope,
       ...originalAppearance,
+      // Older builds used "content" as the initial scope. An explicit new choice is stored separately.
+      backgroundScope: originalScope === undefined || originalScope === 'content' ? DEFAULT_APPEARANCE.backgroundScope : originalScope,
     } : originalAppearance;
   if (!object(ratings) || !Object.entries(ratings).every(([date, rating]) => isDate(date)
     && typeof rating === 'string' && Object.hasOwn(RATINGS, rating)) || !isAppearance(appearance)) {

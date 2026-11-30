@@ -7,7 +7,7 @@ export const THEMES = {
 
 export const DEFAULT_APPEARANCE = {
   background: THEMES.cloud.background, accent: THEMES.cloud.accent,
-  transparency: 8, motion: true, wallpaper: '', wallpaperTransparency: 75, backgroundScope: 'content',
+  transparency: 8, motion: true, wallpaper: '', wallpaperTransparency: 75, backgroundScope: 'workspace',
 };
 
 const colorPattern = /^#[0-9a-f]{6}$/i;
@@ -20,7 +20,7 @@ export function isAppearance(value) {
     && typeof value.accent === 'string' && colorPattern.test(value.accent)
     && Number.isInteger(value.transparency) && value.transparency >= 0 && value.transparency <= 30
     && Number.isInteger(value.wallpaperTransparency) && value.wallpaperTransparency >= 0 && value.wallpaperTransparency <= 100
-    && ['content', 'workspace'].includes(value.backgroundScope)
+    && ['content-only', 'workspace'].includes(value.backgroundScope)
     && typeof value.motion === 'boolean' && typeof value.wallpaper === 'string'
     && value.wallpaper.length <= maxWallpaperLength && (value.wallpaper === '' || imagePattern.test(value.wallpaper));
 }
@@ -59,7 +59,7 @@ export function paintAppearance(appearance) {
   root.style.setProperty('--wallpaper-opacity', String(1 - appearance.wallpaperTransparency / 100));
   root.style.setProperty('--wallpaper', appearance.wallpaper ? 'url("' + appearance.wallpaper + '")' : 'none');
   root.dataset.backgroundScope = appearance.backgroundScope;
-  root.dataset.wallpaperPresent = String(Boolean(appearance.wallpaper));
+  root.dataset.wallpaperPresent = String(Boolean(appearance.wallpaper) && appearance.wallpaperTransparency < 100);
   root.dataset.motion = appearance.motion ? 'on' : 'off';
 }
 

@@ -1,12 +1,12 @@
 import {
   ACTIVITY, STATUS, RATINGS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-} from './model.js?v=1.0.1-r3';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r3';
+} from './model.js?v=1.0.1-r4';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r4';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.0.1-r3';
+} from './views.js?v=1.0.1-r4';
 
 const STORAGE = 'daily-phd-research-workbench.v1';
 const main = document.querySelector('#main');
@@ -341,7 +341,7 @@ function themeForm() {
       <label class="field">背景色<input type="color" name="background" value="${draft.background}"></label>
       <label class="field">强调色<input type="color" name="accent" value="${draft.accent}"></label>
     </div>
-    ${select('背景显示范围', 'backgroundScope', [['content', '仅主内容区'], ['workspace', '整个工作台（含导航）']], draft.backgroundScope)}
+    ${select('背景显示范围', 'backgroundScope', [['workspace', '整个工作台（含导航）'], ['content-only', '仅主内容区']], draft.backgroundScope)}
     <div class="field"><label>自定义背景图片
       <input type="file" name="wallpaper" accept="image/png,image/jpeg,image/webp"></label>
       <div class="section-head"><span class="metadata" data-wallpaper-status></span>
