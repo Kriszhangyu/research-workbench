@@ -1,4 +1,4 @@
-import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r2';
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r3';
 
 export const APP_VERSION = '1.0.1';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
@@ -257,7 +257,13 @@ export function parseBackup(raw) {
     throw new Error('备份中的时长、计时器或复盘记录无效。');
   }
   const ratings = data.ratings === undefined ? {} : data.ratings;
-  const appearance = data.appearance === undefined ? { ...DEFAULT_APPEARANCE } : data.appearance;
+  const originalAppearance = data.appearance;
+  const appearance = originalAppearance === undefined ? { ...DEFAULT_APPEARANCE }
+    : object(originalAppearance) ? {
+      wallpaperTransparency: DEFAULT_APPEARANCE.wallpaperTransparency,
+      backgroundScope: DEFAULT_APPEARANCE.backgroundScope,
+      ...originalAppearance,
+    } : originalAppearance;
   if (!object(ratings) || !Object.entries(ratings).every(([date, rating]) => isDate(date)
     && typeof rating === 'string' && Object.hasOwn(RATINGS, rating)) || !isAppearance(appearance)) {
     throw new Error('备份中的每日评价或主题设置无效。');

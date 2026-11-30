@@ -1,12 +1,12 @@
 import {
   ACTIVITY, STATUS, RATINGS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-} from './model.js?v=1.0.1-r2';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r2';
+} from './model.js?v=1.0.1-r3';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r3';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.0.1-r2';
+} from './views.js?v=1.0.1-r3';
 
 const STORAGE = 'daily-phd-research-workbench.v1';
 const main = document.querySelector('#main');
@@ -341,12 +341,19 @@ function themeForm() {
       <label class="field">背景色<input type="color" name="background" value="${draft.background}"></label>
       <label class="field">强调色<input type="color" name="accent" value="${draft.accent}"></label>
     </div>
-    <label class="field"><span>卡片透明度 <output name="transparencyLabel">${draft.transparency}%</output></span>
-      <input type="range" name="transparency" min="0" max="30" step="1" value="${draft.transparency}"></label>
+    ${select('背景显示范围', 'backgroundScope', [['content', '仅主内容区'], ['workspace', '整个工作台（含导航）']], draft.backgroundScope)}
     <div class="field"><label>自定义背景图片
       <input type="file" name="wallpaper" accept="image/png,image/jpeg,image/webp"></label>
       <div class="section-head"><span class="metadata" data-wallpaper-status></span>
         <button type="button" class="text-button" data-wallpaper-remove>移除背景图片</button></div></div>
+    <div class="theme-transparency">
+      <label class="field"><span>背景图片透明度 <output name="wallpaperTransparencyLabel">${draft.wallpaperTransparency}%</output></span>
+        <input type="range" name="wallpaperTransparency" min="0" max="100" step="1" value="${draft.wallpaperTransparency}">
+        <span class="metadata">0% 最清晰，100% 隐藏图片。</span></label>
+      <label class="field"><span>卡片透明度 <output name="transparencyLabel">${draft.transparency}%</output></span>
+        <input type="range" name="transparency" min="0" max="30" step="1" value="${draft.transparency}">
+        <span class="metadata">调高可透出更多背景。</span></label>
+    </div>
     <label class="checkbox"><input type="checkbox" name="motion" ${draft.motion ? 'checked' : ''}>启用轻微界面动效</label>`;
   const editor = form('外观与主题', fields, '保存主题', () => {
     changeData(next => { next.appearance = draft; });
@@ -362,6 +369,7 @@ function themeForm() {
     editor.elements.background.value = draft.background;
     editor.elements.accent.value = draft.accent;
     editor.elements.transparencyLabel.value = draft.transparency + '%';
+    editor.elements.wallpaperTransparencyLabel.value = draft.wallpaperTransparency + '%';
     editor.querySelector('[data-wallpaper-status]').textContent = draft.wallpaper ? '已应用背景图片' : 'PNG、JPG 或 WebP，最大 15 MB';
     remove.hidden = !draft.wallpaper;
     editor.querySelectorAll('[data-preset]').forEach(control => {
@@ -379,10 +387,14 @@ function themeForm() {
   });
   editor.addEventListener('input', event => {
     const control = event.target;
-    if (control.name === 'transparency') draft.transparency = Number(control.value);
+    if (['transparency', 'wallpaperTransparency'].includes(control.name)) draft[control.name] = Number(control.value);
     else if (control.name === 'motion') draft.motion = control.checked;
     else if (['background', 'accent'].includes(control.name)) draft[control.name] = control.value;
     else return;
+    preview();
+  });
+  editor.elements.backgroundScope.addEventListener('change', event => {
+    draft.backgroundScope = event.target.value;
     preview();
   });
   remove.addEventListener('click', () => {

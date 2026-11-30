@@ -1,7 +1,7 @@
 import {
   ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
   folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
-} from './model.js?v=1.0.1-r2';
+} from './model.js?v=1.0.1-r3';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
