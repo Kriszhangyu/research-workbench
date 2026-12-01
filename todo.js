@@ -1,5 +1,5 @@
-import { QUADRANTS, calendarDays, taskTotals, today } from './model.js?v=1.2.0';
-import { button, dateToolbar, esc, header, link, localDate } from './views.js?v=1.2.0';
+import { QUADRANTS, calendarDays, taskTotals, today } from './model.js?v=1.2.1';
+import { button, dateToolbar, esc, header, link, localDate } from './views.js?v=1.2.1';
 
 export const TODO_VIEWS = { day: '日视图', month: '月视图', year: '年视图' };
 

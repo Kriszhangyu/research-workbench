@@ -2,17 +2,20 @@ import {
   ACTIVITY, STATUS, RATINGS, QUADRANTS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
   findTask, saveTask, removeTask, setTaskCompleted, setProjectDeleted,
-} from './model.js?v=1.2.0';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.0';
+} from './model.js?v=1.2.1';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.1';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.2.0';
+} from './views.js?v=1.2.1';
 
-import { renderTodo } from './todo.js?v=1.2.0';
-import { accountName, cloudEnabled, connectCloud, SyncConflict } from './cloud.js?v=1.2.0';
+import { renderTodo } from './todo.js?v=1.2.1';
+
 
 const STORAGE = 'daily-phd-research-workbench.v1';
+const USERS = 'research-workbench.local-accounts.v1';
+const LAST_ACCOUNT = 'research-workbench.last-account.v1';
+const accountStorage = name => STORAGE + '.account.' + encodeURIComponent(name.toLowerCase());
 const main = document.querySelector('#main');
 const navigation = document.querySelector('#navigation');
 const dialog = document.querySelector('#dialog');
@@ -35,22 +38,19 @@ let data = workspace();
 let storageError = false;
 let toastTimer;
 let pageMotion;
-let cloud;
-let account;
-let revision = null;
-let syncState = cloudEnabled ? 'connecting' : 'local';
-let saving = false;
-let stopWatching;
-let accountReading;
-let wantedRevision = 0;
+let account = null;
+let syncState = 'local';
 
 function readStorage() {
-  const previous = localStorage.getItem(STORAGE);
+  const key = account ? accountStorage(account.username) : STORAGE;
+  const previous = localStorage.getItem(key);
   return previous === null ? workspace() : parseBackup(previous);
 }
 
 function load() {
   try {
+    const last = localStorage.getItem(LAST_ACCOUNT);
+    account = last ? { username: last } : null;
     data = readStorage();
     storageError = false;
   } catch {
@@ -59,39 +59,14 @@ function load() {
 }
 
 async function save(next) {
-  if (account) {
-    if (revision === null) throw new Error('请先加载云端工作台，再保存修改。');
-    if (saving) throw new Error('正在同步上一项修改，请稍后重试。');
-    const active = account;
-    saving = true;
-    showSync('saving');
-    try {
-      const committed = await cloud.write(active.uid, revision, next);
-      if (account !== active) throw new Error('账号已切换，请重新操作。');
-      revision = committed;
-      data = next;
-      showSync('synced');
-    } catch (error) {
-      if (account !== active) throw error;
-      if (error instanceof SyncConflict) {
-        await refreshAccount();
-        throw new Error('另一台设备更新了记录。已尝试载入最新版本，请核对后重新保存。');
-      }
-      showSync('error');
-      throw new Error(error.code ? '云端保存失败，当前修改未确认保存。请检查网络后重试。' : error.message);
-    } finally {
-      saving = false;
-      showSync(syncState);
-    }
-    return;
-  }
   try {
-    localStorage.setItem(STORAGE, JSON.stringify(next));
+    localStorage.setItem(account ? accountStorage(account.username) : STORAGE, JSON.stringify(next));
   } catch {
     throw new Error('本机浏览器无法保存，请检查站点存储权限或可用空间。');
   }
   data = next;
   storageError = false;
+  showSync('local');
 }
 
 async function changeData(edit) {
@@ -102,162 +77,77 @@ async function changeData(edit) {
   return result;
 }
 
-function showSync(state) {
-  syncState = state;
-  const label = {
-    connecting: '正在连接账号服务', local: '数据保存在本机浏览器',
-    loading: '正在读取云端记录', saving: '正在同步到云端', synced: '已同步到账号',
-    error: '云端连接异常',
-  }[state];
-  document.querySelector('.local-status span').textContent = label;
-  document.querySelector('.local-status').dataset.sync = state;
+function showSync() {
+  syncState = 'local';
+  document.querySelector('.local-status span').textContent = account
+    ? '个人空间保存在本机' : '数据保存在本机浏览器';
+  document.querySelector('.local-status').dataset.sync = 'local';
 }
 
 function updateAccount() {
-  document.querySelector('#account-label').textContent = account ? '我的账号' : '个人账号';
-}
-
-async function refreshAccount() {
-  const active = account;
-  if (!active) return false;
-  if (accountReading?.user === active) return accountReading.promise;
-  const request = { user: active };
-  accountReading = request;
-  request.promise = (async () => {
-    try {
-      const loaded = await cloud.read(active.uid);
-      if (account !== active || (revision !== null && revision > loaded.revision)) return false;
-      if (revision !== loaded.revision) {
-        const firstLoad = revision === null;
-        revision = loaded.revision;
-        data = loaded.data;
-        render();
-        if (firstLoad && revision === 0 && hasLocalData() && !dialog.open) accountDialog();
-        if (loaded.revision < wantedRevision) queueMicrotask(refreshAccount);
-      }
-      if (!saving) showSync('synced');
-      return true;
-    } catch {
-      if (account === active) showSync('error');
-      return false;
-    } finally {
-      if (accountReading === request) accountReading = null;
-    }
-  })();
-  return request.promise;
-}
-
-function signInMessage(error) {
-  const names = {
-    'auth/invalid-credential': '用户名或密码不正确。',
-    'auth/user-not-found': '用户名或密码不正确。',
-    'auth/wrong-password': '用户名或密码不正确。',
-    'auth/email-already-in-use': '该用户名已注册，请换一个用户名或登录。',
-    'auth/weak-password': '密码强度不足，请换一个至少 12 位的密码。',
-    'auth/too-many-requests': '尝试次数过多，请稍后再试。',
-    'auth/unauthorized-domain': '当前访问地址未加入 Firebase 授权域名。请项目管理员在 Firebase Authentication 设置中添加当前域名。',
-    'auth/network-request-failed': '无法连接 Firebase 账号服务。请检查网络、代理或防火墙后重试。',
-    'auth/invalid-api-key': 'Firebase Web App 配置无效，请项目管理员检查 cloud.js 配置。',
-    'auth/configuration-not-found': '账号服务尚未配置完成，请启用 Firebase Email/Password 登录方式。',
-    'auth/operation-not-allowed': '网站账号服务尚未启用，请稍后再试。',
-  };
-  return names[error.code] ?? (error.code ? '账号服务返回错误（' + error.code + '），请检查 Firebase 配置。' : '无法连接账号服务，请检查网络后重试。');
-}
-
-async function startCloud() {
-  if (!cloudEnabled || cloud) return;
-  showSync('connecting');
-  try {
-    cloud = await connectCloud();
-    cloud.onUser(active => {
-      if (account === active) {
-        if (!active) showSync('local');
-        return;
-      }
-      stopWatching?.();
-      account = active;
-      revision = null;
-      wantedRevision = 0;
-      storageError = false;
-      ui = initialUI();
-      closeDialog();
-      updateAccount();
-      if (!active) {
-        load();
-        showSync('local');
-        render();
-        return;
-      }
-      data = workspace();
-      showSync('loading');
-      render();
-      refreshAccount();
-      stopWatching = cloud.watch(active.uid, nextRevision => {
-        if (account !== active) return;
-        wantedRevision = Math.max(wantedRevision, nextRevision);
-        if (revision === null || revision < nextRevision) refreshAccount();
-      }, () => {
-        if (account === active) showSync('error');
-      });
-    });
-  } catch {
-    cloud = null;
-    showSync('error');
-  }
+  document.querySelector('#account-label').textContent = account ? account.username : '个人账号';
 }
 
 function hasLocalData() {
-  try {
-    return localStorage.getItem(STORAGE) !== null;
-  } catch {
-    return false;
-  }
+  try { return localStorage.getItem(STORAGE) !== null; } catch { return false; }
 }
 
-function localMigration() {
-  if (!account || revision !== 0) throw new Error('本机导入仅适用于尚未保存过记录的账号。');
-  if (!hasLocalData()) throw new Error('当前浏览器没有可导入的旧记录。');
-  const legacy = readStorage();
-  form('把本机记录导入账号', backupSummary(legacy), '导入并同步', async () => {
-    if (revision !== 0) throw new Error('账号已存在云端记录，请先检查云端工作台。');
-    await save(legacy);
-    return () => { render(); notify('本机记录已导入账号并同步'); };
-  }, '本机旧记录会复制到当前账号，在其他设备登录相同账号即可使用。原本机记录保留。');
+function readUsers() {
+  try { return JSON.parse(localStorage.getItem(USERS) || '{}'); }
+  catch { throw new Error('本机账号列表无法读取。'); }
+}
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)), iterations: 210000 }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+async function localAccount(register, username, password) {
+  const name = username.trim().toLowerCase();
+  if (!/^[a-zA-Z0-9_-]{3,32}$/.test(username.trim())) throw new Error('用户名需为 3–32 位字母、数字、下划线或连字符。');
+  if (register && password.length < 8) throw new Error('密码至少需要 8 位。');
+  const users = readUsers();
+  if (register) {
+    if (users[name]) throw new Error('该用户名已注册，请直接登录。');
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const salt = btoa(String.fromCharCode(...saltBytes));
+    users[name] = { username: username.trim(), salt, hash: await passwordHash(password, salt) };
+    localStorage.setItem(USERS, JSON.stringify(users));
+  } else {
+    const user = users[name];
+    if (!user || await passwordHash(password, user.salt) !== user.hash) throw new Error('用户名或密码不正确。');
+  }
+  account = { username: users[name].username };
+  localStorage.setItem(LAST_ACCOUNT, account.username);
+  const key = accountStorage(account.username);
+  if (!localStorage.getItem(key) && hasLocalData()) localStorage.setItem(key, localStorage.getItem(STORAGE));
+  data = readStorage();
+  storageError = false;
+  updateAccount();
+  showSync();
+  closeDialog();
+  render();
+  notify(register ? '个人空间已创建并保存在本机' : '已进入你的个人空间');
 }
 
 function accountDialog() {
   const body = account
-    ? `<p><strong>${esc(accountName(account.email))}</strong></p>
-      <p>${revision === null ? '请先载入云端记录。' : '每次保存会自动同步，换设备时登录同一个账号。'}</p>
-      <div class="button-row">
-        ${revision === 0 && hasLocalData()
-          ? button('导入本机旧记录', 'account-migrate', '', 'primary') : ''}
-        ${button('刷新云端记录', 'account-refresh')}
-        ${button('退出登录', 'account-out')}</div>`
-    : cloudEnabled
-      ? `<p>用科研工作台的用户名和密码登录。换设备后登录同一个账号，即可继续使用云端记录。</p>
-        <div class="button-row">${cloud
-          ? button('登录', 'account-in', '', 'primary') + button('注册账号', 'account-register')
-          : button('重新连接', 'account-connect', '', 'primary')}</div>`
-      : '<p>当前站点还未接通云端账号服务。记录保存在当前浏览器。</p>';
-  dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">个人账号</h2>${body}
-    <div class="button-row dialog-actions">${button('关闭', 'dismiss')}</div></div>`;
+    ? `<p><strong>${esc(account.username)}</strong></p><p>这是此浏览器中的独立个人空间，数据保存在本机。</p>
+       <div class="button-row">${button('退出个人空间', 'account-out')}</div>`
+    : `<p>注册或登录后进入你的独立个人空间。账号和工作台数据只保存在当前浏览器，不需要云端服务。</p>
+       <div class="button-row">${button('登录', 'account-in', '', 'primary')}${button('注册账号', 'account-register')}</div>`;
+  dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">个人账号</h2>${body}<div class="button-row dialog-actions">${button('关闭', 'dismiss')}</div></div>`;
   if (!dialog.open) dialog.showModal();
 }
 
 function accountForm(register = false) {
-  const title = register ? '注册工作台账号' : '登录工作台';
+  const title = register ? '注册本机个人空间' : '登录个人空间';
   const fields = text('用户名', 'username', '', 'required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"')
-    + `<label class="field">密码<input type="password" name="password" required maxlength="128"
-      autocomplete="${register ? 'new-password' : 'current-password'}" ${register ? 'minlength="12"' : ''}></label>`;
-  form(title, fields, register ? '注册' : '登录', async (value, values) => {
-    const password = String(values.get('password') ?? '');
-    try {
-      await (register ? cloud.signUp(value('username'), password) : cloud.signIn(value('username'), password));
-    } catch (error) {
-      throw new Error(error.code ? signInMessage(error) : error.message);
-    }
-  }, register ? '用户名在本站唯一，字母不区分大小写。密码至少 12 位，请妥善保存。本站账号没有邮箱找回功能。' : '请输入注册时使用的用户名和密码。');
+    + `<label class="field">密码<input type="password" name="password" required maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}" ${register ? 'minlength="8"' : ''}></label>`;
+  form(title, fields, register ? '创建个人空间' : '登录', async (value, values) => {
+    await localAccount(register, value('username'), String(values.get('password') ?? ''));
+  }, '账号与数据保存在当前浏览器。密码不可找回，清除浏览器数据会删除本机账号，请定期导出备份。');
 }
 
 function findProject(dataset, id) {
@@ -278,11 +168,7 @@ function render({ focus = false, animate = false } = {}) {
     && document.activeElement.matches('button[data-action]') ? document.activeElement : null;
   main.innerHTML = (storageError
     ? '<p class="storage-alert" role="alert">本机数据暂时无法读取。可以从「数据与备份」导出原始数据或恢复备份。</p>'
-    : '') + (account && revision === null
-    ? `<section class="panel empty"><h1>个人工作台</h1>
-      <p>正在载入云端记录。如长时间等待，可以打开账号面板重新加载。</p>
-      ${button('个人账号', 'account')}</section>`
-    : renderers[ui.page](data, ui));
+    : '') + renderers[ui.page](data, ui);
   if (animate && data.appearance.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     pageMotion?.cancel();
     pageMotion = main.animate([{ opacity: .82, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
@@ -700,7 +586,7 @@ function download(filename, content, type = 'application/json') {
 }
 
 function backup() {
-  if (account && revision === null) throw new Error('请先载入云端记录，再下载备份。');
+
   if (storageError) {
     try {
       const raw = localStorage.getItem(STORAGE);
@@ -758,7 +644,7 @@ function restorePreview(restored, filename) {
 
 function dataDialog() {
   dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">数据与备份</h2>
-    <p>${account ? '账号记录会在保存时自动同步。你也可以下载一份额外备份。' : '当前使用本机数据。登录后可把旧记录导入账号。'}</p>
+    <p>${account ? '此个人空间及其记录保存在当前浏览器。建议定期下载备份。' : '记录保存在当前浏览器。登录个人空间可与访客记录分开管理。'}</p>
     ${storageError ? '' : backupSummary(data)}
     <section class="backup-step"><h3>下载一份备份</h3>
       <p>生成一个 JSON 文件，包含项目、日卡、评价、投稿、时长、Todo 任务和主题。下载后可把文件复制到 E 盘的「数据备份」文件夹。</p>
@@ -906,24 +792,12 @@ document.addEventListener('click', async event => {
         break;
       case 'reflection': reflectionForm(); break;
       case 'account': accountDialog(); break;
-      case 'account-connect':
-        await startCloud();
-        if (dialog.open) accountDialog();
-        break;
       case 'account-in': accountForm(); break;
       case 'account-register': accountForm(true); break;
-      case 'account-refresh':
-        if (await refreshAccount()) {
-          accountDialog();
-          notify('云端记录已刷新');
-        } else {
-          notify('无法刷新云端记录，请检查网络后重试。');
-        }
-        break;
-      case 'account-migrate': localMigration(); break;
       case 'account-out':
-        if (saving) throw new Error('正在同步，请等保存完成后退出。');
-        await cloud.signOut();
+        localStorage.removeItem(LAST_ACCOUNT);
+        account = null;
+        load(); updateAccount(); showSync(); render(); accountDialog();
         break;
       case 'data': dataDialog(); break;
       case 'appearance': themeForm(); break;
@@ -949,7 +823,7 @@ window.addEventListener('hashchange', () => {
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
 window.addEventListener('storage', event => {
-  if (!account && (event.key === STORAGE || event.key === null)) { load(); render(); }
+  if (event.key === STORAGE || event.key === (account && accountStorage(account.username)) || event.key === null) { load(); updateAccount(); render(); }
 });
 dialog.addEventListener('cancel', event => {
   if (dialog.querySelector('button[type="submit"]:disabled')) event.preventDefault();
@@ -959,11 +833,8 @@ dialog.addEventListener('close', () => paintAppearance(data.appearance));
 load();
 navigation.innerHTML = nav();
 render();
-showSync(syncState);
-startCloud();
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && account) refreshAccount();
-});
+updateAccount();
+showSync();
 setInterval(() => {
   const timer = main.querySelector('[data-running="true"]');
   if (timer) timer.textContent = timerType(data.timer);
