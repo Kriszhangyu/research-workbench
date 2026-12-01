@@ -1,19 +1,23 @@
 import {
-  ACTIVITY, STATUS, RATINGS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
+  ACTIVITY, STATUS, RATINGS, QUADRANTS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-} from './model.js?v=1.0.1-r4';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.0.1-r4';
+  findTask, saveTask, removeTask, setTaskCompleted, setProjectDeleted,
+} from './model.js?v=1.2.0';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.0';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.0.1-r4';
+} from './views.js?v=1.2.0';
+
+import { renderTodo } from './todo.js?v=1.2.0';
+import { accountName, cloudEnabled, connectCloud, SyncConflict } from './cloud.js?v=1.2.0';
 
 const STORAGE = 'daily-phd-research-workbench.v1';
 const main = document.querySelector('#main');
 const navigation = document.querySelector('#navigation');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
-const renderers = { active: renderActive, idea: renderIdeas, completed: renderCompleted, review: renderReview };
+const renderers = { active: renderActive, idea: renderIdeas, completed: renderCompleted, todo: renderTodo, review: renderReview };
 const currentPage = () => Object.hasOwn(NAV, location.hash.slice(1)) ? location.hash.slice(1) : 'active';
 
 function initialUI() {
@@ -22,6 +26,7 @@ function initialUI() {
     page: currentPage(), folder: 'initial', completedTab: 'submissions', reviewView: 'month',
     noteDate: date, reviewDate: date, month: date.slice(0, 7), year: Number(date.slice(0, 4)),
     project: {}, mobileDetail: false,
+    todoTab: 'tasks', todoView: 'day', todoDate: date, todoCompleted: new Set(),
   };
 }
 
@@ -30,6 +35,14 @@ let data = workspace();
 let storageError = false;
 let toastTimer;
 let pageMotion;
+let cloud;
+let account;
+let revision = null;
+let syncState = cloudEnabled ? 'connecting' : 'local';
+let saving = false;
+let stopWatching;
+let accountReading;
+let wantedRevision = 0;
 
 function readStorage() {
   const previous = localStorage.getItem(STORAGE);
@@ -45,7 +58,33 @@ function load() {
   }
 }
 
-function save(next) {
+async function save(next) {
+  if (account) {
+    if (revision === null) throw new Error('请先加载云端工作台，再保存修改。');
+    if (saving) throw new Error('正在同步上一项修改，请稍后重试。');
+    const active = account;
+    saving = true;
+    showSync('saving');
+    try {
+      const committed = await cloud.write(active.uid, revision, next);
+      if (account !== active) throw new Error('账号已切换，请重新操作。');
+      revision = committed;
+      data = next;
+      showSync('synced');
+    } catch (error) {
+      if (account !== active) throw error;
+      if (error instanceof SyncConflict) {
+        await refreshAccount();
+        throw new Error('另一台设备更新了记录。已尝试载入最新版本，请核对后重新保存。');
+      }
+      showSync('error');
+      throw new Error(error.code ? '云端保存失败，当前修改未确认保存。请检查网络后重试。' : error.message);
+    } finally {
+      saving = false;
+      showSync(syncState);
+    }
+    return;
+  }
   try {
     localStorage.setItem(STORAGE, JSON.stringify(next));
   } catch {
@@ -55,17 +94,175 @@ function save(next) {
   storageError = false;
 }
 
-function changeData(edit) {
+async function changeData(edit) {
   if (storageError) throw new Error('本机数据暂时无法读取，请先检查「数据与备份」。');
-  const next = readStorage();
+  const next = account ? structuredClone(data) : readStorage();
   const result = edit(next);
-  save(next);
+  await save(next);
   return result;
+}
+
+function showSync(state) {
+  syncState = state;
+  const label = {
+    connecting: '正在连接账号服务', local: '数据保存在本机浏览器',
+    loading: '正在读取云端记录', saving: '正在同步到云端', synced: '已同步到账号',
+    error: '云端连接异常',
+  }[state];
+  document.querySelector('.local-status span').textContent = label;
+  document.querySelector('.local-status').dataset.sync = state;
+}
+
+function updateAccount() {
+  document.querySelector('#account-label').textContent = account ? '我的账号' : '个人账号';
+}
+
+async function refreshAccount() {
+  const active = account;
+  if (!active) return false;
+  if (accountReading?.user === active) return accountReading.promise;
+  const request = { user: active };
+  accountReading = request;
+  request.promise = (async () => {
+    try {
+      const loaded = await cloud.read(active.uid);
+      if (account !== active || (revision !== null && revision > loaded.revision)) return false;
+      if (revision !== loaded.revision) {
+        const firstLoad = revision === null;
+        revision = loaded.revision;
+        data = loaded.data;
+        render();
+        if (firstLoad && revision === 0 && hasLocalData() && !dialog.open) accountDialog();
+        if (loaded.revision < wantedRevision) queueMicrotask(refreshAccount);
+      }
+      if (!saving) showSync('synced');
+      return true;
+    } catch {
+      if (account === active) showSync('error');
+      return false;
+    } finally {
+      if (accountReading === request) accountReading = null;
+    }
+  })();
+  return request.promise;
+}
+
+function signInMessage(error) {
+  const names = {
+    'auth/invalid-credential': '用户名或密码不正确。',
+    'auth/user-not-found': '用户名或密码不正确。',
+    'auth/wrong-password': '用户名或密码不正确。',
+    'auth/email-already-in-use': '该用户名已注册，请换一个用户名或登录。',
+    'auth/weak-password': '密码强度不足，请换一个至少 12 位的密码。',
+    'auth/too-many-requests': '尝试次数过多，请稍后再试。',
+    'auth/unauthorized-domain': '当前访问地址未加入 Firebase 授权域名。请项目管理员在 Firebase Authentication 设置中添加当前域名。',
+    'auth/network-request-failed': '无法连接 Firebase 账号服务。请检查网络、代理或防火墙后重试。',
+    'auth/invalid-api-key': 'Firebase Web App 配置无效，请项目管理员检查 cloud.js 配置。',
+    'auth/configuration-not-found': '账号服务尚未配置完成，请启用 Firebase Email/Password 登录方式。',
+    'auth/operation-not-allowed': '网站账号服务尚未启用，请稍后再试。',
+  };
+  return names[error.code] ?? (error.code ? '账号服务返回错误（' + error.code + '），请检查 Firebase 配置。' : '无法连接账号服务，请检查网络后重试。');
+}
+
+async function startCloud() {
+  if (!cloudEnabled || cloud) return;
+  showSync('connecting');
+  try {
+    cloud = await connectCloud();
+    cloud.onUser(active => {
+      if (account === active) {
+        if (!active) showSync('local');
+        return;
+      }
+      stopWatching?.();
+      account = active;
+      revision = null;
+      wantedRevision = 0;
+      storageError = false;
+      ui = initialUI();
+      closeDialog();
+      updateAccount();
+      if (!active) {
+        load();
+        showSync('local');
+        render();
+        return;
+      }
+      data = workspace();
+      showSync('loading');
+      render();
+      refreshAccount();
+      stopWatching = cloud.watch(active.uid, nextRevision => {
+        if (account !== active) return;
+        wantedRevision = Math.max(wantedRevision, nextRevision);
+        if (revision === null || revision < nextRevision) refreshAccount();
+      }, () => {
+        if (account === active) showSync('error');
+      });
+    });
+  } catch {
+    cloud = null;
+    showSync('error');
+  }
+}
+
+function hasLocalData() {
+  try {
+    return localStorage.getItem(STORAGE) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function localMigration() {
+  if (!account || revision !== 0) throw new Error('本机导入仅适用于尚未保存过记录的账号。');
+  if (!hasLocalData()) throw new Error('当前浏览器没有可导入的旧记录。');
+  const legacy = readStorage();
+  form('把本机记录导入账号', backupSummary(legacy), '导入并同步', async () => {
+    if (revision !== 0) throw new Error('账号已存在云端记录，请先检查云端工作台。');
+    await save(legacy);
+    return () => { render(); notify('本机记录已导入账号并同步'); };
+  }, '本机旧记录会复制到当前账号，在其他设备登录相同账号即可使用。原本机记录保留。');
+}
+
+function accountDialog() {
+  const body = account
+    ? `<p><strong>${esc(accountName(account.email))}</strong></p>
+      <p>${revision === null ? '请先载入云端记录。' : '每次保存会自动同步，换设备时登录同一个账号。'}</p>
+      <div class="button-row">
+        ${revision === 0 && hasLocalData()
+          ? button('导入本机旧记录', 'account-migrate', '', 'primary') : ''}
+        ${button('刷新云端记录', 'account-refresh')}
+        ${button('退出登录', 'account-out')}</div>`
+    : cloudEnabled
+      ? `<p>用科研工作台的用户名和密码登录。换设备后登录同一个账号，即可继续使用云端记录。</p>
+        <div class="button-row">${cloud
+          ? button('登录', 'account-in', '', 'primary') + button('注册账号', 'account-register')
+          : button('重新连接', 'account-connect', '', 'primary')}</div>`
+      : '<p>当前站点还未接通云端账号服务。记录保存在当前浏览器。</p>';
+  dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">个人账号</h2>${body}
+    <div class="button-row dialog-actions">${button('关闭', 'dismiss')}</div></div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+function accountForm(register = false) {
+  const title = register ? '注册工作台账号' : '登录工作台';
+  const fields = text('用户名', 'username', '', 'required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"')
+    + `<label class="field">密码<input type="password" name="password" required maxlength="128"
+      autocomplete="${register ? 'new-password' : 'current-password'}" ${register ? 'minlength="12"' : ''}></label>`;
+  form(title, fields, register ? '注册' : '登录', async (value, values) => {
+    const password = String(values.get('password') ?? '');
+    try {
+      await (register ? cloud.signUp(value('username'), password) : cloud.signIn(value('username'), password));
+    } catch (error) {
+      throw new Error(error.code ? signInMessage(error) : error.message);
+    }
+  }, register ? '用户名在本站唯一，字母不区分大小写。密码至少 12 位，请妥善保存。本站账号没有邮箱找回功能。' : '请输入注册时使用的用户名和密码。');
 }
 
 function findProject(dataset, id) {
   const project = dataset.projects.find(item => item.id === id);
-  if (!project) throw new Error('这个项目已不可用。');
+  if (!project || project.deleted) throw new Error('这个项目已不可用。');
   return project;
 }
 
@@ -81,7 +278,11 @@ function render({ focus = false, animate = false } = {}) {
     && document.activeElement.matches('button[data-action]') ? document.activeElement : null;
   main.innerHTML = (storageError
     ? '<p class="storage-alert" role="alert">本机数据暂时无法读取。可以从「数据与备份」导出原始数据或恢复备份。</p>'
-    : '') + renderers[ui.page](data, ui);
+    : '') + (account && revision === null
+    ? `<section class="panel empty"><h1>个人工作台</h1>
+      <p>正在载入云端记录。如长时间等待，可以打开账号面板重新加载。</p>
+      ${button('个人账号', 'account')}</section>`
+    : renderers[ui.page](data, ui));
   if (animate && data.appearance.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     pageMotion?.cancel();
     pageMotion = main.animate([{ opacity: .82, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
@@ -127,20 +328,23 @@ function closeDialog() {
   dialog.close();
 }
 
-function form(title, fields, submit, onSave, description = '') {
+function form(title, fields, submit, onSave, description = '', submitStyle = 'primary') {
   dialog.innerHTML = `<form class="dialog-body"><h2 id="dialog-title">${title}</h2>
     ${description ? `<p>${description}</p>` : ''}<div class="fields">${fields}</div>
     <p class="dialog-error" role="alert"></p>
-    <div class="button-row dialog-actions">${button('取消', 'dismiss')}<button class="button primary" type="submit">${submit}</button></div></form>`;
+    <div class="button-row dialog-actions">${button('取消', 'dismiss')}<button class="button ${submitStyle}" type="submit">${submit}</button></div></form>`;
   if (!dialog.open) dialog.showModal();
   const node = dialog.querySelector('form');
-  node.querySelector('input:not([type="hidden"]),textarea,select')?.focus();
+  (node.querySelector('input:not([type="hidden"]),textarea,select') ?? node.querySelector('button[data-action="dismiss"]'))?.focus();
   node.addEventListener('submit', async event => {
     event.preventDefault();
     const next = new FormData(node);
     const value = key => String(next.get(key) ?? '').trim();
     const submitButton = node.querySelector('button[type="submit"]');
+    const idleLabel = submitButton.textContent;
     submitButton.disabled = true;
+    submitButton.textContent = '正在处理…';
+    node.setAttribute('aria-busy', 'true');
     const errorNode = node.querySelector('.dialog-error');
     errorNode.textContent = '';
     try {
@@ -149,7 +353,12 @@ function form(title, fields, submit, onSave, description = '') {
       if (typeof after === 'function') after();
     } catch (error) {
       errorNode.textContent = error.message || '无法保存，请重试。';
-      submitButton.disabled = false;
+    } finally {
+      if (dialog.open && dialog.contains(node)) {
+        submitButton.disabled = false;
+        submitButton.textContent = idleLabel;
+        node.removeAttribute('aria-busy');
+      }
     }
   });
   return node;
@@ -160,10 +369,10 @@ function projectForm(kind, existing = null) {
   form(existing ? '编辑档案' : idea ? '新建想法' : '新建项目',
     text(idea ? '想法标题' : '项目名称', 'title', existing?.title, 'required maxlength="120"')
       + area(idea ? '一句话描述' : '项目简介', 'summary', existing?.summary),
-    existing ? '保存档案' : '创建', value => {
+    existing ? '保存档案' : '创建', async value => {
       if (!value('title')) throw new Error('请输入标题。');
       if (idea && !value('summary')) throw new Error('请用一句话描述这个想法。');
-      const project = changeData(next => {
+      const project = await changeData(next => {
         if (existing) {
           const current = findProject(next, existing.id);
           Object.assign(current, { title: value('title'), summary: value('summary'), updated: today() });
@@ -180,9 +389,62 @@ function projectForm(kind, existing = null) {
     });
 }
 
-function writeProgress(project, percent) {
+function deleteProjectForm(project) {
+  const label = project.kind === 'idea' ? '删除想法' : '删除项目';
+  form(label, '', label, async () => {
+    await changeData(next => setProjectDeleted(next, project.id, true));
+    delete ui.project[ui.page];
+    ui.mobileDetail = false;
+    ui.noteDate = today();
+    return () => { render({ focus: true }); notify('档案已移入「最近删除」'); };
+  }, `「${esc(project.title)}」会移入「最近删除」。每日记录和投稿历史可随档案恢复，已记录的时长会保留。` +
+    (data.timer?.project === project.id ? ' 当前计时将结束并保存。' : ''), 'danger-solid');
+}
+
+function deletedProjectsDialog() {
+  const projects = data.projects.filter(project => project.deleted)
+    .sort((left, right) => right.deleted.localeCompare(left.deleted));
+  dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">最近删除</h2>
+    ${projects.length ? `<ul class="entry-list">${projects.map(project => {
+      const label = project.kind === 'idea' ? 'IDEA 想法' : project.finished ? '完结项目' : '在研项目';
+      return `<li><div><strong>${esc(project.title)}</strong>
+        <small>${label} · 删除于 ${project.deleted}</small></div>
+        ${button('恢复', 'restore-project', `data-deleted-id="${esc(project.id)}" aria-label="恢复 ${esc(project.title)}"`)}</li>`;
+    }).join('')}</ul>` : '<p>还没有删除的档案。</p>'}
+    <div class="button-row dialog-actions">${button('关闭', 'dismiss')}</div></div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+async function restoreProject(id) {
+  await changeData(next => setProjectDeleted(next, id, false));
+  render();
+  deletedProjectsDialog();
+  notify('档案已恢复到原来的栏目');
+}
+
+function taskForm(existing, quadrant = 'neither', planned = '') {
+  const fields = text('任务标题', 'title', existing?.title, 'required maxlength="120"')
+    + select('象限', 'quadrant', Object.entries(QUADRANTS).map(([key, group]) => [key, group.label]), existing?.quadrant ?? quadrant)
+    + dateField('计划日期（可选）', 'planned', existing?.planned ?? planned, false)
+    + area('备注（可选）', 'note', existing?.note)
+    + (existing ? `<div>${button('删除任务', 'delete-task', `data-task="${esc(existing.id)}"`, 'danger')}</div>` : '');
+  form(existing ? '编辑任务' : '新建任务', fields, existing ? '保存' : '新建任务', async value => {
+    const values = Object.fromEntries(['title', 'quadrant', 'planned', 'note'].map(key => [key, value(key)]));
+    await changeData(next => saveTask(next, existing?.id, values));
+    return () => { render(); notify(existing ? '任务已更新' : '任务已添加'); };
+  });
+}
+
+function deleteTaskForm(task) {
+  form('删除任务', '', '删除任务', async () => {
+    await changeData(next => removeTask(next, task.id));
+    return () => { render({ focus: true }); notify('任务已删除'); };
+  }, `「${esc(task.title)}」及其完成记录将从四象限和视图总览移除。`, 'danger-solid');
+}
+
+async function writeProgress(project, percent) {
   const complete = project.kind === 'active' && percent === 100;
-  changeData(next => {
+  await changeData(next => {
     const target = findProject(next, project.id);
     if (target.kind !== project.kind) throw new Error('档案状态已变化，请重新打开。');
     setProgress(target, percent);
@@ -200,12 +462,12 @@ function writeProgress(project, percent) {
   };
 }
 
-function confirmProgress(project, percent) {
+async function confirmProgress(project, percent) {
   if (project.kind === 'active' && percent === 100) {
     form('确认研究已完成', '', '确认完成', () => writeProgress(project, 100),
       `「${esc(project.title)}」将移入初步完结，并开启投稿记录。原档案与每日卡片会一并保留。`);
   } else {
-    writeProgress(project, percent)();
+    (await writeProgress(project, percent))();
   }
 }
 
@@ -215,18 +477,18 @@ function noteForm(project, date) {
   const labels = noteLabels(existing?.kind ?? project.kind);
   const previous = !existing && previousNext(project, date);
   const fields = ['advance', 'blocker', 'next'].map((key, index) => area(labels[index], key, existing?.[key])).join('');
-  form(existing ? '编辑每日记录' : '记录科研工作', fields, '保存卡片', value => {
+  form(existing ? '编辑每日记录' : '记录科研工作', fields, '保存卡片', async value => {
     const note = { advance: value('advance'), blocker: value('blocker'), next: value('next') };
     if (!Object.values(note).some(Boolean)) throw new Error('请至少填写一项内容。');
-    changeData(next => saveNote(findProject(next, project.id), date, note));
+    await changeData(next => saveNote(findProject(next, project.id), date, note));
     ui.noteDate = date;
     return () => { render(); notify('每日卡片已保存'); };
   }, date + (previous ? ' · 上次的下一步　' + esc(previous) : ''));
 }
 
 function ideaToActive(project) {
-  form('转为在研项目', '', '转为在研', () => {
-    changeData(next => promoteIdea(findProject(next, project.id)));
+  form('转为在研项目', '', '转为在研', async () => {
+    await changeData(next => promoteIdea(findProject(next, project.id)));
     ui.project.active = project.id;
     ui.mobileDetail = true;
     ui.noteDate = today();
@@ -238,8 +500,8 @@ function submissionForm(project) {
   const resubmit = Boolean(currentSubmission(project));
   form(resubmit ? '新增改投' : '新建投稿',
     text('期刊名称', 'journal', '', 'required maxlength="180"') + dateField('投稿日期', 'date', today()),
-    '保存投稿', value => {
-      changeData(next => addSubmission(findProject(next, project.id), value('journal'), value('date')));
+    '保存投稿', async value => {
+      await changeData(next => addSubmission(findProject(next, project.id), value('journal'), value('date')));
       return () => { render(); notify('投稿记录已保存'); };
     });
 }
@@ -248,8 +510,8 @@ function statusForm(project, status) {
   if (!['review', 'rejected', 'accepted'].includes(status)) return;
   const submissionId = currentSubmission(project)?.id;
   const label = STATUS[status];
-  form('标记' + label, dateField(label + '日期', 'date', today()), '保存状态', value => {
-    const target = changeData(next => {
+  form('标记' + label, dateField(label + '日期', 'date', today()), '保存状态', async value => {
+    const target = await changeData(next => {
       const latest = findProject(next, project.id);
       const submission = currentSubmission(latest);
       if (!submission || submission.id !== submissionId) throw new Error('当前投稿已变化，请重新打开。');
@@ -274,8 +536,8 @@ function roundForm(project, roundId) {
       + dateField('返修截止日', 'due', existing?.due ?? '', false)
       + dateField('提交日期', 'sent', existing?.sent ?? '', false)
       + area('审稿意见与返修事项', 'comments', existing?.comments),
-    '保存返修', value => {
-      changeData(next => {
+    '保存返修', async value => {
+      await changeData(next => {
         const current = currentSubmission(findProject(next, project.id));
         if (!current || current.id !== submission.id) throw new Error('当前投稿已变化，请重新打开。');
         saveRound(current, roundId, Object.fromEntries(['received', 'due', 'sent', 'comments'].map(key => [key, value(key)])));
@@ -285,12 +547,13 @@ function roundForm(project, roundId) {
 }
 
 function timeForm(entry, timer = false) {
-  if (!data.projects.length) {
+  const projects = data.projects.filter(project => !project.deleted || project.id === entry?.project);
+  if (!projects.length) {
     notify('请先新建一个在研项目或 IDEA 想法。');
     return;
   }
-  const selected = entry?.project || ui.project[ui.page] || data.projects[0].id;
-  const choices = data.projects.map(project => [project.id, project.title]);
+  const selected = entry?.project ?? projects.find(project => project.id === ui.project[ui.page])?.id ?? projects[0].id;
+  const choices = projects.map(project => [project.id, project.title + (project.deleted ? '（已删除）' : '')]);
   const seconds = entry?.seconds ?? 0;
   const duration = `<div class="time-fields">${number('小时', 'hours', Math.floor(seconds / 3600), 24)}
     ${number('分钟', 'minutes', Math.floor(seconds / 60) % 60, 59)}${number('秒', 'seconds', seconds % 60, 59)}</div>`;
@@ -299,14 +562,15 @@ function timeForm(entry, timer = false) {
       + select('工作类型', 'activity', Object.entries(ACTIVITY), entry?.activity || 'research')
       + (timer ? '' : dateField('工作日期', 'date', entry?.date ?? ui.reviewDate) + duration)
       + text('备注（可选）', 'description', entry?.description, 'maxlength="350"'),
-    timer ? '开始计时' : '保存时长', value => {
+    timer ? '开始计时' : '保存时长', async value => {
       const metadata = { project: value('project'), activity: value('activity'), description: value('description') };
-      changeData(next => {
+      await changeData(next => {
         if (timer) {
           if (next.timer) throw new Error('已经有一个正在运行的计时。');
           findProject(next, metadata.project);
           next.timer = { ...metadata, started: Date.now() };
         } else {
+          if (metadata.project !== entry?.project) findProject(next, metadata.project);
           addTime(next, {
             ...metadata, id: entry?.id, date: value('date'),
             seconds: Number(value('hours')) * 3600 + Number(value('minutes')) * 60 + Number(value('seconds')),
@@ -322,10 +586,10 @@ function reflectionForm() {
   const date = ui.reviewDate;
   const existing = data.reflections[date];
   form('每日复盘', area('今天最重要的推进', 'advance', existing?.advance)
-    + area('明天先做什么', 'next', existing?.next), '保存复盘', value => {
+    + area('明天先做什么', 'next', existing?.next), '保存复盘', async value => {
     const note = { advance: value('advance'), next: value('next') };
     if (!Object.values(note).some(Boolean)) throw new Error('请至少填写一项内容。');
-    changeData(next => { next.reflections[date] = note; });
+    await changeData(next => { next.reflections[date] = note; });
     return () => { render(); notify('当日复盘已保存'); };
   }, date);
 }
@@ -355,8 +619,8 @@ function themeForm() {
         <span class="metadata">调高可透出更多背景。</span></label>
     </div>
     <label class="checkbox"><input type="checkbox" name="motion" ${draft.motion ? 'checked' : ''}>启用轻微界面动效</label>`;
-  const editor = form('外观与主题', fields, '保存主题', () => {
-    changeData(next => { next.appearance = draft; });
+  const editor = form('外观与主题', fields, '保存主题', async () => {
+    await changeData(next => { next.appearance = draft; });
     return () => { render(); notify('主题已保存'); };
   }, '修改时会实时预览。主题随这份工作台数据保存。');
   const picker = editor.elements.wallpaper;
@@ -436,6 +700,7 @@ function download(filename, content, type = 'application/json') {
 }
 
 function backup() {
+  if (account && revision === null) throw new Error('请先载入云端记录，再下载备份。');
   if (storageError) {
     try {
       const raw = localStorage.getItem(STORAGE);
@@ -445,7 +710,7 @@ function backup() {
     return;
   }
   download('科研工作台-整库备份-' + today() + '.json', JSON.stringify({
-    format: 'research-workbench', appVersion: APP_VERSION, exportedAt: new Date().toISOString(), data: readStorage(),
+    format: 'research-workbench', appVersion: APP_VERSION, exportedAt: new Date().toISOString(), data: account ? data : readStorage(),
   }, null, 2));
   const message = '已开始下载备份文件，请查看浏览器的下载列表。';
   const feedback = dialog.querySelector('[data-backup-feedback]');
@@ -458,6 +723,7 @@ function backupSummary(dataset) {
   const ratings = Object.keys(dataset.ratings).length;
   return `<ul class="backup-summary"><li><strong>${dataset.projects.length}</strong> 项目和想法</li>
     <li><strong>${notes}</strong> 日卡</li><li><strong>${ratings}</strong> 每日评价</li>
+    <li><strong>${dataset.tasks.length}</strong> Todo 任务</li>
     <li><strong>${dataset.time.length}</strong> 时长记录</li></ul>`;
 }
 
@@ -483,8 +749,8 @@ function restorePreview(restored, filename) {
     ${storageError ? '' : backupSummary(data)}
     ${button(storageError ? '下载当前原始数据' : '先下载当前备份', 'backup')}
     <p data-backup-feedback role="status"></p></div>`,
-    '确认恢复', () => {
-      save(restored);
+    '确认恢复', async () => {
+      await save(restored);
       ui = initialUI();
       return () => { render(); notify('已从备份恢复记录和主题'); };
     });
@@ -492,10 +758,10 @@ function restorePreview(restored, filename) {
 
 function dataDialog() {
   dialog.innerHTML = `<div class="dialog-body"><h2 id="dialog-title">数据与备份</h2>
-    <p>你的数据保存在这个浏览器里。换电脑、换浏览器或清理站点数据前，请先下载备份。</p>
+    <p>${account ? '账号记录会在保存时自动同步。你也可以下载一份额外备份。' : '当前使用本机数据。登录后可把旧记录导入账号。'}</p>
     ${storageError ? '' : backupSummary(data)}
     <section class="backup-step"><h3>下载一份备份</h3>
-      <p>生成一个 JSON 文件，包含项目、日卡、评价、投稿、时长和主题。下载后可把文件复制到 E 盘的「数据备份」文件夹。</p>
+      <p>生成一个 JSON 文件，包含项目、日卡、评价、投稿、时长、Todo 任务和主题。下载后可把文件复制到 E 盘的「数据备份」文件夹。</p>
       ${button(storageError ? '下载原始数据' : '下载备份文件', 'backup', '', 'primary')}
       <p data-backup-feedback role="status"></p></section>
     <section class="backup-step"><h3>用备份找回记录</h3>
@@ -517,6 +783,7 @@ function exportProject(project) {
 function pickDate(date, context, repaint = true) {
   if (!isDate(date)) return;
   if (context === 'note') ui.noteDate = date;
+  else if (context === 'todo') ui.todoDate = date;
   else {
     ui.reviewDate = date;
     ui.month = date.slice(0, 7);
@@ -525,7 +792,7 @@ function pickDate(date, context, repaint = true) {
   if (repaint) render();
 }
 
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control || control.disabled) return;
   const args = control.dataset;
@@ -538,13 +805,18 @@ document.addEventListener('click', event => {
         ui.mobileDetail = true;
         ui.noteDate = today();
         render();
-        if (ui.page === 'idea') main.querySelector('#idea-notes')?.scrollIntoView({ block: 'nearest' });
         break;
       case 'back-list': ui.mobileDetail = false; render(); break;
       case 'create': projectForm(args.kind); break;
+      case 'delete-project':
+        control.closest('details').open = false;
+        deleteProjectForm(project);
+        break;
+      case 'deleted-projects': deletedProjectsDialog(); break;
+      case 'restore-project': await restoreProject(args.deletedId); break;
       case 'edit-project': projectForm(project.kind, project); break;
       case 'edit-note': noteForm(project, args.date); break;
-      case 'set-progress': confirmProgress(project, Number(args.percent)); break;
+      case 'set-progress': await confirmProgress(project, Number(args.percent)); break;
       case 'custom-progress':
         form('更新百分比', number('百分比（0–100）', 'value', project.progress, 100), '保存', value => {
           const percent = Number(value('value'));
@@ -563,6 +835,40 @@ document.addEventListener('click', event => {
       case 'add-submission': submissionForm(project); break;
       case 'submission-status': statusForm(project, args.status); break;
       case 'round': roundForm(project, args.round); break;
+      case 'todo-tab': ui.todoTab = args.view; render({ animate: true }); break;
+      case 'todo-view': ui.todoView = args.view; render({ animate: true }); break;
+      case 'new-task': taskForm(null, args.quadrant, args.date); break;
+      case 'edit-task': taskForm(findTask(data, args.task)); break;
+      case 'delete-task': deleteTaskForm(findTask(data, args.task)); break;
+      case 'toggle-task': {
+        const task = findTask(data, args.task);
+        await changeData(next => setTaskCompleted(next, task.id, !task.completed));
+        render();
+        if (!main.contains(document.activeElement)) {
+          main.querySelector(`[data-action="fold-tasks"][data-quadrant="${task.quadrant}"]`)
+            ?.focus({ preventScroll: true });
+        }
+        notify(task.completed ? '任务已移回待办' : '任务已完成');
+        break;
+      }
+      case 'fold-tasks':
+        if (ui.todoCompleted.has(args.quadrant)) ui.todoCompleted.delete(args.quadrant);
+        else ui.todoCompleted.add(args.quadrant);
+        render();
+        break;
+      case 'todo-calendar': pickDate(args.date, 'todo'); break;
+      case 'todo-step-month':
+      case 'todo-open-month': {
+        const month = args.month ?? shiftMonth(ui.todoDate.slice(0, 7), Number(args.offset));
+        ui.todoView = 'month';
+        pickDate(month === today().slice(0, 7) ? today() : month + '-01', 'todo');
+        break;
+      }
+      case 'todo-step-year': {
+        const year = Math.min(9999, Math.max(1000, Number(ui.todoDate.slice(0, 4)) + Number(args.offset)));
+        pickDate(year === Number(today().slice(0, 4)) ? today() : year + '-01-01', 'todo');
+        break;
+      }
       case 'review-view': ui.reviewView = args.view; render({ animate: true }); break;
       case 'rate-today':
         ui.reviewView = 'day';
@@ -571,7 +877,7 @@ document.addEventListener('click', event => {
         (main.querySelector('.rating-choice[aria-pressed="true"]') ?? main.querySelector('.rating-choice'))?.focus();
         break;
       case 'rate-day':
-        changeData(next => setRating(next, args.date, args.grade));
+        await changeData(next => setRating(next, args.date, args.grade));
         render();
         notify(args.grade ? '已记录 ' + RATINGS[args.grade].name : '已取消这一天的评价');
         break;
@@ -594,11 +900,31 @@ document.addEventListener('click', event => {
       case 'edit-time': timeForm(data.time.find(entry => entry.id === args.entry)); break;
       case 'start-timer': timeForm(null, true); break;
       case 'stop-timer':
-        changeData(next => stopTimer(next));
+        await changeData(next => stopTimer(next));
         pickDate(today(), 'day');
         notify('计时结束，科研时长已保存');
         break;
       case 'reflection': reflectionForm(); break;
+      case 'account': accountDialog(); break;
+      case 'account-connect':
+        await startCloud();
+        if (dialog.open) accountDialog();
+        break;
+      case 'account-in': accountForm(); break;
+      case 'account-register': accountForm(true); break;
+      case 'account-refresh':
+        if (await refreshAccount()) {
+          accountDialog();
+          notify('云端记录已刷新');
+        } else {
+          notify('无法刷新云端记录，请检查网络后重试。');
+        }
+        break;
+      case 'account-migrate': localMigration(); break;
+      case 'account-out':
+        if (saving) throw new Error('正在同步，请等保存完成后退出。');
+        await cloud.signOut();
+        break;
       case 'data': dataDialog(); break;
       case 'appearance': themeForm(); break;
       case 'backup': backup(); break;
@@ -623,7 +949,7 @@ window.addEventListener('hashchange', () => {
   window.scrollTo({ top: 0, behavior: 'instant' });
 });
 window.addEventListener('storage', event => {
-  if (event.key === STORAGE || event.key === null) { load(); render(); }
+  if (!account && (event.key === STORAGE || event.key === null)) { load(); render(); }
 });
 dialog.addEventListener('cancel', event => {
   if (dialog.querySelector('button[type="submit"]:disabled')) event.preventDefault();
@@ -633,6 +959,11 @@ dialog.addEventListener('close', () => paintAppearance(data.appearance));
 load();
 navigation.innerHTML = nav();
 render();
+showSync(syncState);
+startCloud();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && account) refreshAccount();
+});
 setInterval(() => {
   const timer = main.querySelector('[data-running="true"]');
   if (timer) timer.textContent = timerType(data.timer);

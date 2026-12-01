@@ -1,11 +1,11 @@
 import {
   ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
   folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
-} from './model.js?v=1.0.1-r4';
+} from './model.js?v=1.2.0';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
-  review: ['复盘', '<i></i><i></i><i></i>'],
+  todo: ['Todo', '✓'], review: ['复盘', '<i></i><i></i><i></i>'],
 };
 export const FOLDERS = { initial: '初步完结', review: '外审项目', accepted: '录用项目' };
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -15,7 +15,7 @@ export function button(label, action, attrs = '', style = '') {
   return `<button type="button" class="button ${style}" data-action="${action}" ${attrs}>${esc(label)}</button>`;
 }
 
-const link = (label, action, attrs = '', style = '') =>
+export const link = (label, action, attrs = '', style = '') =>
   `<button type="button" class="text-button ${style}" data-action="${action}" ${attrs}>${esc(label)}</button>`;
 const asProject = project => `data-project="${esc(project.id)}"`;
 const asDate = date => `data-date="${date}"`;
@@ -25,7 +25,7 @@ export function nav() {
     <span class="icon icon-${key}" aria-hidden="true">${icon}</span>${label}</a>`).join('');
 }
 
-function localDate(date) {
+export function localDate(date) {
   const [, month, day] = date.split('-');
   return `${Number(month)}月${Number(day)}日`;
 }
@@ -34,8 +34,8 @@ export function roundLabel(index) {
   return (['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][index] ?? index + 1) + '返';
 }
 
-function header(title, description, actions = '') {
-  return `<div class="page-utilities button-row">${link('外观与主题', 'appearance')}${link('数据与备份', 'data')}</div>
+export function header(title, description, actions = '') {
+  return `<div class="page-utilities button-row">${link('外观与主题', 'appearance')}${link('数据与备份', 'data')}${link('个人账号', 'account')}</div>
     <header class="page-title"><div><h1>${title}</h1><p>${description}</p></div>
     <div class="button-row">${actions}</div></header>`;
 }
@@ -80,7 +80,7 @@ function noteLines(note) {
     `<dt>${labels[index]}</dt><dd>${esc(note[key] || '—')}</dd>`).join('')}</dl>`;
 }
 
-function dateToolbar(date, context) {
+export function dateToolbar(date, context) {
   const attrs = `data-context="${context}"`;
   return `<div class="date-toolbar ${context === 'day' ? 'month-navigator' : ''}">
     ${button('‹', 'step-day', `${attrs} ${asDate(shiftDay(date, -1))} aria-label="前一天"`, 'date-step')}
@@ -119,7 +119,9 @@ function notesPanel(project, date, editable) {
 function archiveHead(project) {
   return `<div class="section-head"><h2 class="project-title">${esc(project.title)}</h2>
     <div class="button-row">${link('编辑档案', 'edit-project', asProject(project))}
-      ${link('导出档案', 'export-project', asProject(project))}</div></div>
+      ${link('导出档案', 'export-project', asProject(project))}
+      ${link(project.kind === 'idea' ? '删除想法' : '删除项目', 'delete-project', asProject(project), 'danger')}
+    </div></div>
     ${project.summary ? `<p class="summary">${esc(project.summary)}</p>` : ''}
     ${project.idea ? `<p class="hint">转自 IDEA · ${localDate(project.idea.promoted)} · 转入时成熟度 ${project.idea.maturity}%</p>` : ''}`;
 }
@@ -137,35 +139,36 @@ function timerButton(timer) {
   return button(timerType(timer), timer ? 'stop-timer' : 'start-timer', `data-running="${Boolean(timer)}"`, 'timer-button');
 }
 
+function deletedProjectsButton() {
+  return link('最近删除', 'deleted-projects');
+}
+
+function projectWorkspace(projects, selected, ui, caption, back, extra = '') {
+  return `<div class="split" data-detail="${ui.mobileDetail}">
+    ${listPanel(projects, selected, caption, project => `${project.progress}% · 更新于${localDate(project.updated)}`)}
+    <article class="panel detail-panel">${link(back, 'back-list', '', 'mobile-back')}
+      ${archiveHead(selected)}${extra}${progress(selected)}<hr class="detail-divider">${notesPanel(selected, ui.noteDate, true)}
+    </article>
+  </div>`;
+}
+
 export function renderActive(data, ui) {
-  const projects = data.projects.filter(project => project.kind === 'active' && !project.finished);
+  const projects = data.projects.filter(project => project.kind === 'active' && !project.finished && !project.deleted);
   const selected = selectedProject(projects, ui.project.active);
   const create = button('新建项目', 'create', 'data-kind="active"', 'primary');
-  return header('在研项目', '查看项目进度与每日工作记录。', timerButton(data.timer) + create)
+  return header('在研项目', '查看项目进度与每日工作记录。', deletedProjectsButton() + timerButton(data.timer) + create)
     + (!selected ? empty('还没有在研项目', '新建一个项目，就能更新进度并记录每天的研究工作。')
-      : `<div class="split" data-detail="${ui.mobileDetail}">
-        ${listPanel(projects, selected, '在研档案', project => `${project.progress}% · 更新于${localDate(project.updated)}`)}
-        <article class="panel detail-panel">${link('返回在研项目', 'back-list', '', 'mobile-back')}
-          ${archiveHead(selected)}${progress(selected)}<hr class="detail-divider">${notesPanel(selected, ui.noteDate, true)}
-        </article></div>`);
+      : projectWorkspace(projects, selected, ui, '在研档案', '返回在研项目'));
 }
 
 export function renderIdeas(data, ui) {
-  const projects = data.projects.filter(project => project.kind === 'idea');
+  const projects = data.projects.filter(project => project.kind === 'idea' && !project.deleted);
   const selected = selectedProject(projects, ui.project.idea);
   const create = button('新建想法', 'create', 'data-kind="idea"', 'primary');
-  return header('IDEA 想法', '收集问题、验证思路，并决定何时立项。', create)
+  return header('IDEA 想法', '收集问题、验证思路，并决定何时立项。', deletedProjectsButton() + create)
     + (!selected ? empty('还没有研究想法', '先记下一句话，之后再补充研究问题和下一步验证。')
-      : `<div class="idea-grid">${projects.map(project => `<article class="idea-card ${project.id === selected.id ? 'selected' : ''}">
-        <div class="section-head"><div class="idea-label"><span class="idea-dot" aria-hidden="true"></span>
-          <h2><button type="button" class="idea-title" data-action="select-project" ${asProject(project)}
-            aria-pressed="${project.id === selected.id}">${esc(project.title)}</button></h2></div></div>
-        ${project.summary ? `<p class="summary">${esc(project.summary)}</p>` : ''}
-        ${progress(project)}
-        <div class="button-row">${link('打开记录', 'select-project', asProject(project))}
-          ${button('转为在研', 'promote', asProject(project))}</div>
-        </article>`).join('')}</div>
-        <article class="panel" id="idea-notes">${archiveHead(selected)}<hr class="detail-divider">${notesPanel(selected, ui.noteDate, true)}</article>`);
+      : projectWorkspace(projects, selected, ui, '想法档案', '返回想法列表',
+        `<div class="button-row idea-promote">${button('转为在研', 'promote', asProject(selected))}</div>`));
 }
 
 function timeline(project, submission, current) {
@@ -214,11 +217,11 @@ function submissionView(project, submission, current) {
 }
 
 export function renderCompleted(data, ui) {
-  const projects = data.projects.filter(project => project.finished && folderOf(project) === ui.folder);
+  const projects = data.projects.filter(project => !project.deleted && project.finished && folderOf(project) === ui.folder);
   const selected = selectedProject(projects, ui.project.completed);
   const folders = Object.entries(FOLDERS).map(([key, title]) => button(title, 'folder',
     `data-folder="${key}" aria-pressed="${key === ui.folder}"`)).join('');
-  const top = header('完结项目', '查看研究档案、期刊投稿和返修历史。')
+  const top = header('完结项目', '查看研究档案、期刊投稿和返修历史。', deletedProjectsButton())
     + `<div class="folder-strip" role="group" aria-label="完结项目文件夹">${folders}</div>`;
   if (!selected) {
     return top + empty(`${FOLDERS[ui.folder]}暂无项目`, {
@@ -355,7 +358,7 @@ function renderYear(data, ui) {
 function renderDay(data, ui) {
   const date = ui.reviewDate;
   const entries = entriesForDay(data, date);
-  const notes = data.projects.filter(project => project.notes[date]);
+  const notes = data.projects.filter(project => !project.deleted && project.notes[date]);
   const reflection = data.reflections[date];
   return `<div class="stack"><section class="panel stats">
     <div><h3>当日科研时长</h3><strong class="stat-value">${formatDuration(secondsOf(entries))}</strong>

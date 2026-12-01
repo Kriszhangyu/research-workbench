@@ -1,6 +1,6 @@
-import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.0.1-r4';
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.2.0';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.2.0';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
 export const ACTIVITY = { research: '项目研究', writing: '论文写作', review: '投稿返修', reading: '文献阅读' };
 export const RATINGS = {
@@ -9,12 +9,18 @@ export const RATINGS = {
   mid: { name: 'Mid', symbol: '◐' },
   bad: { name: 'Bad', symbol: '×' },
 };
+export const QUADRANTS = {
+  urgentImportant: { label: '重要且紧急', numeral: 'Ⅰ' },
+  important: { label: '重要不紧急', numeral: 'Ⅱ' },
+  urgent: { label: '不重要但紧急', numeral: 'Ⅲ' },
+  neither: { label: '不重要不紧急', numeral: 'Ⅳ' },
+};
 const dayMs = 86_400_000;
 const beijingOffset = 8 * 3_600_000;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function workspace() {
-  return { version: 1, projects: [], time: [], reflections: {}, timer: null, ratings: {}, appearance: { ...DEFAULT_APPEARANCE } };
+  return { version: 1, projects: [], tasks: [], time: [], reflections: {}, timer: null, ratings: {}, appearance: { ...DEFAULT_APPEARANCE } };
 }
 
 export function today(now = Date.now()) {
@@ -46,6 +52,55 @@ export function makeProject(kind, title, summary, date = today()) {
     progress: 0, created: date, updated: date, finished: null, idea: null,
     notes: {}, submissions: [],
   };
+}
+
+export function setProjectDeleted(data, id, deleted) {
+  const project = data.projects.find(item => item.id === id);
+  if (!project || Boolean(project.deleted) === deleted) throw new Error('该档案状态已更新。');
+  if (deleted && data.timer?.project === id) stopTimer(data);
+  project.deleted = deleted ? today() : null;
+  return project;
+}
+
+export function findTask(data, id) {
+  const task = data.tasks.find(item => item.id === id);
+  if (!task) throw new Error('这项任务已被删除。');
+  return task;
+}
+
+export function saveTask(data, taskId, fields) {
+  const { quadrant, planned } = fields;
+  const title = fields.title.trim();
+  if (!title || title.length > 120 || !Object.hasOwn(QUADRANTS, quadrant) || (planned && !isDate(planned))) {
+    throw new Error('请填写有效的标题、象限和计划日期。');
+  }
+  const changes = { title, quadrant, planned, note: fields.note.trim() };
+  if (taskId) Object.assign(findTask(data, taskId), changes);
+  else data.tasks.push({ id: id(), completed: '', ...changes });
+}
+
+export function setTaskCompleted(data, taskId, done) {
+  const task = findTask(data, taskId);
+  if (done && !task.completed) task.completed = today();
+  if (!done) task.completed = '';
+}
+
+export function removeTask(data, taskId) {
+  const task = findTask(data, taskId);
+  data.tasks.splice(data.tasks.indexOf(task), 1);
+}
+
+export function taskTotals(tasks, period) {
+  const matches = date => date === period || date.startsWith(period + '-');
+  const totals = { planned: 0, doneFromPlan: 0, completed: 0 };
+  for (const task of tasks) {
+    if (matches(task.planned)) {
+      totals.planned += 1;
+      if (task.completed) totals.doneFromPlan += 1;
+    }
+    if (matches(task.completed)) totals.completed += 1;
+  }
+  return totals;
 }
 
 export function currentSubmission(project) {
@@ -234,6 +289,7 @@ export function parseBackup(raw) {
   const validProject = project => object(project) && strings(project.id, project.title, project.summary)
     && ['active', 'idea'].includes(project.kind) && percent(project.progress)
     && isDate(project.created) && isDate(project.updated)
+    && (project.deleted == null || isDate(project.deleted))
     && (project.finished === null || (project.kind === 'active' && project.progress === 100 && isDate(project.finished)))
     && (project.idea === null || (object(project.idea) && percent(project.idea.maturity) && isDate(project.idea.promoted)))
     && object(project.notes) && Object.entries(project.notes).every(([date, note]) => isDate(date)
@@ -256,6 +312,13 @@ export function parseBackup(raw) {
       || data.timer.started < Date.UTC(2000, 0, 1) || data.timer.started > Date.now()))) {
     throw new Error('备份中的时长、计时器或复盘记录无效。');
   }
+  const tasks = data.tasks === undefined ? [] : data.tasks;
+  const validTask = task => object(task) && strings(task.id, task.title, task.note)
+    && task.title.trim().length > 0 && task.title.length <= 120
+    && Object.hasOwn(QUADRANTS, task.quadrant) && optionalDate(task.planned) && optionalDate(task.completed);
+  if (!Array.isArray(tasks) || !tasks.every(validTask) || !unique(tasks)) {
+    throw new Error('备份中的 Todo 任务无效。');
+  }
   const ratings = data.ratings === undefined ? {} : data.ratings;
   const originalAppearance = data.appearance;
   const originalScope = originalAppearance?.backgroundScope;
@@ -270,5 +333,5 @@ export function parseBackup(raw) {
     && typeof rating === 'string' && Object.hasOwn(RATINGS, rating)) || !isAppearance(appearance)) {
     throw new Error('备份中的每日评价或主题设置无效。');
   }
-  return { ...data, ratings, appearance };
+  return { ...data, tasks, ratings, appearance };
 }

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f7f9">
-  <meta name="description" content="个人科研工作台，管理项目、想法、投稿和科研时长。">
-  <title>每日科研博士工作台</title>
-  <link rel="stylesheet" href="./styles.css?v=1.0.1-r4">
-  <script type="module" src="./app.js?v=1.0.1-r4"></script>
+  <meta name="description" content="个人科研工作台，管理项目、想法、待办、投稿和科研时长。">
+  <title>科研工作台</title>
+  <link rel="stylesheet" href="./styles.css?v=1.2.0">
+  <script type="module" src="./app.js?v=1.2.0"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -15,13 +15,14 @@
     <aside class="sidebar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <div><strong>科研工作台</strong><span class="brand-subtitle">每日科研 · V1.0.1</span></div>
+        <div><strong>科研工作台</strong><span class="brand-subtitle">每日科研 · V1.2.0</span></div>
       </div>
       <nav id="navigation" aria-label="工作台导航"></nav>
       <div class="sidebar-footer">
+        <button type="button" class="side-button" data-action="account"><span class="icon" aria-hidden="true">◎</span><span id="account-label">个人账号</span></button>
         <button type="button" class="side-button" data-action="appearance"><span class="icon" aria-hidden="true">◐</span>外观与主题</button>
         <button type="button" class="side-button" data-action="data"><span class="icon icon-archive" aria-hidden="true">▤</span>数据与备份</button>
-        <span class="local-status"><i></i>数据保存在本机浏览器</span>
+        <span class="local-status" role="status"><i aria-hidden="true"></i><span>数据保存在本机浏览器</span></span>
       </div>
     </aside>
     <div class="stage">
