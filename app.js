@@ -1,15 +1,15 @@
 import {
   ACTIVITY, STATUS, RATINGS, QUADRANTS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-  findTask, saveTask, removeTask, setTaskCompleted, setProjectDeleted,
-} from './model.js?v=1.2.1';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.1';
+  findTask, saveTask, removeTask, setTaskCompleted, setProjectDeleted, reorderProjects, reorderThemes,
+} from './model.js?v=1.2.2';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.2';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.2.1';
+} from './views.js?v=1.2.2';
 
-import { renderTodo } from './todo.js?v=1.2.1';
+import { renderTodo } from './todo.js?v=1.2.2';
 
 
 const STORAGE = 'daily-phd-research-workbench.v1';
@@ -26,7 +26,7 @@ const currentPage = () => Object.hasOwn(NAV, location.hash.slice(1)) ? location.
 function initialUI() {
   const date = today();
   return {
-    page: currentPage(), folder: 'initial', completedTab: 'submissions', reviewView: 'month',
+    page: currentPage(), folder: 'initial', completedTab: 'submissions', reviewView: 'month', themeId: { active: '', idea: '' },
     noteDate: date, reviewDate: date, month: date.slice(0, 7), year: Number(date.slice(0, 4)),
     project: {}, mobileDetail: false,
     todoTab: 'tasks', todoView: 'day', todoDate: date, todoCompleted: new Set(),
@@ -83,6 +83,19 @@ function showSync() {
     ? '个人空间保存在本机' : '数据保存在本机浏览器';
   document.querySelector('.local-status').dataset.sync = 'local';
 }
+
+const SIDEBAR_STATE = 'research-workbench.sidebar-hidden.v1';
+function setSidebarHidden(hidden) {
+  document.documentElement.classList.toggle('sidebar-hidden', hidden);
+  const control = document.querySelector('.sidebar-toggle');
+  if (control) {
+    control.setAttribute('aria-expanded', String(!hidden));
+    control.setAttribute('aria-label', hidden ? '展开导航栏' : '隐藏导航栏');
+    control.textContent = hidden ? '›' : '‹';
+  }
+  try { localStorage.setItem(SIDEBAR_STATE, String(hidden)); } catch { /* The page still works without remembering this choice. */ }
+}
+function toggleSidebar() { setSidebarHidden(!document.documentElement.classList.contains('sidebar-hidden')); }
 
 function updateAccount() {
   document.querySelector('#account-label').textContent = account ? account.username : '个人账号';
@@ -254,17 +267,19 @@ function projectForm(kind, existing = null) {
   const idea = kind === 'idea';
   form(existing ? '编辑档案' : idea ? '新建想法' : '新建项目',
     text(idea ? '想法标题' : '项目名称', 'title', existing?.title, 'required maxlength="120"')
-      + area(idea ? '一句话描述' : '项目简介', 'summary', existing?.summary),
+      + area(idea ? '一句话描述' : '项目简介', 'summary', existing?.summary)
+      + `<label class="field">主题文件夹<select name="themeId">${[['', '未归类'], ...data.themes.filter(theme => theme.kind === kind).map(theme => [theme.id, theme.title])].map(([key, label]) => `<option value="${esc(key)}" ${key === (existing?.themeId ?? (ui.themeId[kind] === '__uncategorized__' ? '' : ui.themeId[kind] || '')) ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`,
     existing ? '保存档案' : '创建', async value => {
       if (!value('title')) throw new Error('请输入标题。');
       if (idea && !value('summary')) throw new Error('请用一句话描述这个想法。');
       const project = await changeData(next => {
         if (existing) {
           const current = findProject(next, existing.id);
-          Object.assign(current, { title: value('title'), summary: value('summary'), updated: today() });
+          Object.assign(current, { title: value('title'), summary: value('summary'), themeId: value('themeId'), updated: today() });
           return current;
         }
         const created = makeProject(kind, value('title'), value('summary'));
+        created.themeId = value('themeId');
         next.projects.unshift(created);
         return created;
       });
@@ -273,6 +288,41 @@ function projectForm(kind, existing = null) {
       ui.mobileDetail = true;
       return () => { render(); notify(existing ? '档案已更新' : idea ? '想法已创建' : '项目已创建'); };
     });
+}
+
+function topicForm(kind, existing = null) {
+  const fields = text('主题名称', 'title', existing?.title, 'required maxlength="80"')
+    + area('主题描述（可选）', 'description', existing?.description ?? '');
+  form(existing ? '编辑主题' : '新建主题', fields, existing ? '保存主题' : '创建主题', async value => {
+    const title = value('title');
+    if (!title) throw new Error('请输入主题名称。');
+    let saved;
+    await changeData(next => {
+      if (existing) {
+        saved = next.themes.find(item => item.id === existing.id && item.kind === kind);
+        if (!saved) throw new Error('主题不存在或已删除。');
+        Object.assign(saved, { title, description: value('description') });
+      } else {
+        saved = { id: crypto.randomUUID(), kind, title, description: value('description') };
+        next.themes.push(saved);
+      }
+    });
+    if (!existing) ui.themeId[kind] = saved.id;
+    return () => { render(); notify(existing ? '主题已更新' : '主题已创建'); };
+  });
+}
+
+function deleteThemeForm(kind, theme) {
+  const count = data.projects.filter(project => project.themeId === theme.id && !project.deleted).length;
+  form('删除主题', '', '删除主题', async () => {
+    await changeData(next => {
+      next.projects.forEach(project => { if (project.themeId === theme.id) project.themeId = ''; });
+      next.themes = next.themes.filter(item => item.id !== theme.id);
+    });
+    ui.themeId[kind] = '';
+    delete ui.project[kind];
+    return () => { render(); notify('主题已删除，项目已移到未归类'); };
+  }, `将删除主题「${esc(theme.title)}」。其中 ${count} 个项目会保留并移到「未归类」，不会删除项目。`, 'danger-solid');
 }
 
 function deleteProjectForm(project) {
@@ -309,16 +359,21 @@ async function restoreProject(id) {
 }
 
 function taskForm(existing, quadrant = 'neither', planned = '') {
+  const taskProgress = existing?.progress;
   const fields = text('任务标题', 'title', existing?.title, 'required maxlength="120"')
     + select('象限', 'quadrant', Object.entries(QUADRANTS).map(([key, group]) => [key, group.label]), existing?.quadrant ?? quadrant)
+    + `<label class="field">优先级星级<select name="priority">${[5,4,3,2,1].map(n => `<option value="${n}" ${(existing?.priority ?? 3) === n ? 'selected' : ''}>${'★'.repeat(n)}${'☆'.repeat(5-n)}（${n}星）</option>`).join('')}</select></label>`
     + dateField('计划日期（可选）', 'planned', existing?.planned ?? planned, false)
+    + `<label class="field">开始时间（可选）<input type="datetime-local" name="startAt" value="${esc(existing?.startAt ?? '')}"></label>`
+    + `<label class="field">结束时间（可选）<input type="datetime-local" name="endAt" value="${esc(existing?.endAt ?? '')}"></label>`
+    + `<label class="field">长期任务进度（可选）<input type="number" name="progress" min="0" max="100" step="1" value="${taskProgress == null ? '' : taskProgress}" placeholder="留空表示不跟踪"></label>`
     + area('备注（可选）', 'note', existing?.note)
     + (existing ? `<div>${button('删除任务', 'delete-task', `data-task="${esc(existing.id)}"`, 'danger')}</div>` : '');
-  form(existing ? '编辑任务' : '新建任务', fields, existing ? '保存' : '新建任务', async value => {
-    const values = Object.fromEntries(['title', 'quadrant', 'planned', 'note'].map(key => [key, value(key)]));
-    await changeData(next => saveTask(next, existing?.id, values));
+  form(existing ? '编辑任务' : '新建任务', fields, existing ? '保存' : '新建任务', async (value, values) => {
+    const fields = Object.fromEntries(['title', 'quadrant', 'planned', 'note', 'priority', 'startAt', 'endAt', 'progress'].map(key => [key, value(key)]));
+    await changeData(next => saveTask(next, existing?.id, fields));
     return () => { render(); notify(existing ? '任务已更新' : '任务已添加'); };
-  });
+  }, '星级用于象限内排序。长期任务可填写起止时间，并用进度百分比跟踪。');
 }
 
 function deleteTaskForm(task) {
@@ -374,7 +429,16 @@ function noteForm(project, date) {
 
 function ideaToActive(project) {
   form('转为在研项目', '', '转为在研', async () => {
-    await changeData(next => promoteIdea(findProject(next, project.id)));
+    await changeData(next => {
+      const promoted = findProject(next, project.id);
+      const sourceTheme = next.themes.find(theme => theme.kind === 'idea' && theme.id === promoted.themeId);
+      promoteIdea(promoted);
+      if (sourceTheme) {
+        let targetTheme = next.themes.find(theme => theme.kind === 'active' && theme.title.toLowerCase() === sourceTheme.title.toLowerCase());
+        if (!targetTheme) { targetTheme = { ...sourceTheme, id: crypto.randomUUID(), kind: 'active' }; next.themes.push(targetTheme); }
+        promoted.themeId = targetTheme.id;
+      }
+    });
     ui.project.active = project.id;
     ui.mobileDetail = true;
     ui.noteDate = today();
@@ -678,6 +742,63 @@ function pickDate(date, context, repaint = true) {
   if (repaint) render();
 }
 
+let draggedSortItem = null;
+function animateReorder(list, moving, target, after) {
+  const before = new Map([...list.children].map(item => [item, item.getBoundingClientRect().top]));
+  list.insertBefore(moving, after ? target.nextElementSibling : target);
+  const moved = [...list.children];
+  for (const item of moved) {
+    const delta = before.get(item) - item.getBoundingClientRect().top;
+    if (!delta) continue;
+    item.style.transition = 'none';
+    item.style.transform = `translateY(${delta}px)`;
+    item.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      item.style.transition = 'transform 190ms cubic-bezier(.2,.75,.3,1)';
+      item.style.transform = '';
+    });
+  }
+}
+main.addEventListener('dragstart', event => {
+  const item = event.target.closest('[data-sort-item]');
+  if (!item) return;
+  draggedSortItem = item;
+  item.classList.add('is-dragging');
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', item.dataset.id);
+});
+main.addEventListener('dragover', event => {
+  const target = event.target.closest('[data-sort-item]');
+  if (!draggedSortItem || !target || target === draggedSortItem) return;
+  const sourceList = draggedSortItem.closest('[data-sort-list]');
+  const targetList = target.closest('[data-sort-list]');
+  if (sourceList !== targetList || draggedSortItem.dataset.sortItem !== target.dataset.sortItem) return;
+  event.preventDefault();
+  const rect = target.getBoundingClientRect();
+  animateReorder(sourceList, draggedSortItem, target, event.clientY > rect.top + rect.height / 2);
+});
+main.addEventListener('drop', async event => {
+  const list = event.target.closest('[data-sort-list]');
+  if (!draggedSortItem || !list) return;
+  event.preventDefault();
+  const itemType = list.dataset.sortList;
+  const ids = [...list.querySelectorAll(`[data-sort-item="${itemType}"]`)].map(item => item.dataset.id);
+  try {
+    if (itemType === 'theme') {
+      const kind = draggedSortItem.dataset.kind;
+      await changeData(next => reorderThemes(next, kind, ids));
+    } else if (itemType === 'project') {
+      const themeId = ui.themeId[ui.page] === '__uncategorized__' ? '' : ui.themeId[ui.page];
+      await changeData(next => reorderProjects(next, ui.page, themeId, ids));
+    }
+    render();
+  } catch (error) { notify(error.message || '顺序保存失败。'); }
+});
+main.addEventListener('dragend', () => {
+  draggedSortItem?.classList.remove('is-dragging');
+  draggedSortItem = null;
+});
+
 document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control || control.disabled) return;
@@ -686,6 +807,17 @@ document.addEventListener('click', async event => {
   try {
     const project = args.project ? findProject(data, args.project) : null;
     switch (action) {
+      case 'open-theme': {
+        const kind = args.kind;
+        ui.themeId[kind] = args.theme;
+        const matching = data.projects.filter(item => item.kind === kind && !item.finished && !item.deleted
+          && (args.theme === '__uncategorized__' ? !item.themeId : item.themeId === args.theme));
+        ui.project[kind] = matching[0]?.id;
+        ui.mobileDetail = false; render(); break;
+      }
+      case 'new-theme': topicForm(args.kind); break;
+      case 'edit-theme': { const theme = data.themes.find(item => item.id === args.theme && item.kind === args.kind); if (theme) topicForm(args.kind, theme); break; }
+      case 'delete-theme': { const theme = data.themes.find(item => item.id === args.theme && item.kind === args.kind); if (theme) deleteThemeForm(args.kind, theme); break; }
       case 'select-project':
         ui.project[ui.page] = project.id;
         ui.mobileDetail = true;
@@ -693,6 +825,7 @@ document.addEventListener('click', async event => {
         render();
         break;
       case 'back-list': ui.mobileDetail = false; render(); break;
+      case 'back-theme': ui.themeId[args.kind] = ''; ui.mobileDetail = false; render(); break;
       case 'create': projectForm(args.kind); break;
       case 'delete-project':
         control.closest('details').open = false;
@@ -799,6 +932,7 @@ document.addEventListener('click', async event => {
         account = null;
         load(); updateAccount(); showSync(); render(); accountDialog();
         break;
+      case 'toggle-sidebar': toggleSidebar(); break;
       case 'data': dataDialog(); break;
       case 'appearance': themeForm(); break;
       case 'backup': backup(); break;
@@ -831,6 +965,7 @@ dialog.addEventListener('cancel', event => {
 dialog.addEventListener('close', () => paintAppearance(data.appearance));
 
 load();
+try { setSidebarHidden(localStorage.getItem(SIDEBAR_STATE) === 'true'); } catch { setSidebarHidden(false); }
 navigation.innerHTML = nav();
 render();
 updateAccount();

@@ -1,7 +1,7 @@
 import {
   ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
   folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
-} from './model.js?v=1.2.1';
+} from './model.js?v=1.2.2';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
@@ -50,8 +50,8 @@ function selectedProject(projects, id) {
 
 function listPanel(projects, selected, caption, secondary) {
   return `<aside class="list-panel" aria-label="${caption}"><div class="list-heading">${caption} · ${projects.length}</div>
-    <ul class="project-list">${projects.map(project => `<li><button type="button" class="project-button" data-action="select-project"
-      ${asProject(project)} aria-pressed="${project.id === selected.id}"><strong>${esc(project.title)}</strong>
+    <ul class="project-list sortable-list" data-sort-list="project">${projects.map(project => `<li draggable="true" data-sort-item="project" data-id="${esc(project.id)}"><button type="button" class="project-button" data-action="select-project"
+      ${asProject(project)} aria-pressed="${project.id === selected.id}"><span class="drag-grip" aria-hidden="true">⠿</span><strong>${esc(project.title)}</strong>
       <span>${esc(secondary(project))}</span></button></li>`).join('')}</ul></aside>`;
 }
 
@@ -152,23 +152,55 @@ function projectWorkspace(projects, selected, ui, caption, back, extra = '') {
   </div>`;
 }
 
+function themeProjectCount(data, kind, themeId) {
+  return data.projects.filter(project => project.kind === kind && !project.deleted && !project.finished
+    && (themeId === '__uncategorized__' ? !project.themeId : project.themeId === themeId)).length;
+}
+
+function themePage(data, kind, ui) {
+  const themes = data.themes.filter(theme => theme.kind === kind);
+  const hasUnassigned = data.projects.some(project => project.kind === kind && !project.deleted && !project.finished && !project.themeId);
+  const cards = [...themes.map(theme => ({ ...theme, special: false })),
+    ...(hasUnassigned ? [{ id: '__uncategorized__', title: '未归类', description: '尚未放入主题的项目', kind, special: true }] : [])];
+  const title = kind === 'idea' ? 'IDEA 想法' : '在研项目';
+  const desc = kind === 'idea' ? '先选主题，再查看主题内的研究想法。' : '先选主题，再查看主题内的在研项目。';
+  const add = button('新建主题', 'new-theme', `data-kind="${kind}"`, 'primary');
+  return header(title, desc, add)
+    + (cards.length ? `<ul class="theme-grid sortable-list" data-sort-list="theme">${cards.map(theme => `
+      <li class="theme-card-wrap" ${theme.special ? '' : `draggable="true" data-sort-item="theme" data-id="${esc(theme.id)}" data-kind="${kind}"`}>
+        <button type="button" class="theme-card" data-action="open-theme" data-kind="${kind}" data-theme="${esc(theme.id)}">
+          ${theme.special ? '' : '<span class="drag-grip" aria-hidden="true">⠿</span>'}
+          <span class="theme-card-copy"><strong>${esc(theme.title)}</strong><small>${esc(theme.description || '主题文件夹')}</small></span>
+          <span class="theme-card-count">${themeProjectCount(data, kind, theme.id)} 个项目</span><span class="theme-chevron" aria-hidden="true">›</span>
+        </button>${theme.special ? '' : `<div class="theme-card-actions">${link('编辑', 'edit-theme', `data-kind="${kind}" data-theme="${esc(theme.id)}"`)}${link('删除', 'delete-theme', `data-kind="${kind}" data-theme="${esc(theme.id)}"`, 'danger')}</div>`}
+      </li>`).join('')}</ul>` : empty('还没有主题', '新建一个主题文件夹，再在主题内创建项目。'));
+}
+
+function projectThemePage(data, ui, kind) {
+  const themeId = ui.themeId[kind];
+  const theme = data.themes.find(item => item.id === themeId && item.kind === kind);
+  const special = themeId === '__uncategorized__';
+  const label = special ? '未归类' : theme?.title;
+  if (!label && !special) { ui.themeId[kind] = ''; return themePage(data, kind, ui); }
+  const projects = data.projects.filter(project => project.kind === kind && !project.finished && !project.deleted
+    && (special ? !project.themeId : project.themeId === themeId));
+  const selected = selectedProject(projects, ui.project[kind]);
+  const title = kind === 'idea' ? 'IDEA 想法' : '在研项目';
+  const create = button(kind === 'idea' ? '新建想法' : '新建项目', 'create', `data-kind="${kind}"`, 'primary');
+  const actions = link('‹ 所有主题', 'back-theme', `data-kind="${kind}"`) + (theme ? link('编辑主题', 'edit-theme', `data-kind="${kind}" data-theme="${esc(theme.id)}"`) : '')
+    + deletedProjectsButton() + (kind === 'active' ? timerButton(data.timer) : '') + create;
+  return header(`${title} · ${esc(label)}`, theme?.description || '主题内项目沿用原有列表和详情布局，可拖动项目卡片调整顺序。', actions)
+    + (!selected ? empty(kind === 'idea' ? '这个主题还没有想法' : '这个主题还没有项目', '新建一个项目，它会归入当前主题。')
+      : projectWorkspace(projects, selected, ui, kind === 'idea' ? '想法档案' : '在研档案', title,
+        kind === 'idea' ? `<div class="button-row idea-promote">${button('转为在研', 'promote', asProject(selected))}</div>` : ''));
+}
+
 export function renderActive(data, ui) {
-  const projects = data.projects.filter(project => project.kind === 'active' && !project.finished && !project.deleted);
-  const selected = selectedProject(projects, ui.project.active);
-  const create = button('新建项目', 'create', 'data-kind="active"', 'primary');
-  return header('在研项目', '查看项目进度与每日工作记录。', deletedProjectsButton() + timerButton(data.timer) + create)
-    + (!selected ? empty('还没有在研项目', '新建一个项目，就能更新进度并记录每天的研究工作。')
-      : projectWorkspace(projects, selected, ui, '在研档案', '返回在研项目'));
+  return ui.themeId.active ? projectThemePage(data, ui, 'active') : themePage(data, 'active', ui);
 }
 
 export function renderIdeas(data, ui) {
-  const projects = data.projects.filter(project => project.kind === 'idea' && !project.deleted);
-  const selected = selectedProject(projects, ui.project.idea);
-  const create = button('新建想法', 'create', 'data-kind="idea"', 'primary');
-  return header('IDEA 想法', '收集问题、验证思路，并决定何时立项。', deletedProjectsButton() + create)
-    + (!selected ? empty('还没有研究想法', '先记下一句话，之后再补充研究问题和下一步验证。')
-      : projectWorkspace(projects, selected, ui, '想法档案', '返回想法列表',
-        `<div class="button-row idea-promote">${button('转为在研', 'promote', asProject(selected))}</div>`));
+  return ui.themeId.idea ? projectThemePage(data, ui, 'idea') : themePage(data, 'idea', ui);
 }
 
 function timeline(project, submission, current) {
