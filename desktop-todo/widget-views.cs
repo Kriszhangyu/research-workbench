@@ -8,8 +8,8 @@ namespace ResearchWorkbench
 {
     internal sealed class DockTab : Form
     {
-        internal static readonly Size TabSize = new Size(120, 36);
-        private readonly Font font = Visual.Font(12);
+        internal static Size TabSize { get { return Visual.Size(123, 36); } }
+        private readonly Font font = Visual.Font(13);
         private readonly ToolTip tooltip;
         private readonly int index;
         private int count;
@@ -58,17 +58,17 @@ namespace ResearchWorkbench
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var accent = Visual.Accent[index];
-            using (var body = Visual.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 12))
+            using (var body = Visual.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Visual.Px(12)))
             using (var brush = new SolidBrush(active || hovered ? Visual.Tint[index] : Visual.White))
             using (var outline = new Pen(active ? accent : Visual.Line))
             {
                 e.Graphics.FillPath(brush, body);
                 e.Graphics.DrawPath(outline, body);
             }
-            Visual.Fill(e.Graphics, new Rectangle(9, 14, 6, 8), 3, accent);
-            Visual.Text(e.Graphics, Visual.Labels[index], font, new Rectangle(19, 0, 85, Height), active ? accent : Visual.Ink);
+            Visual.Fill(e.Graphics, Visual.Rect(9, 14, 6, 8), Visual.Px(3), accent);
+            Visual.Text(e.Graphics, Visual.Labels[index], font, Visual.Rect(19, 0, 87, 36), active ? accent : Visual.Ink);
             if (count > 0)
-                Visual.Text(e.Graphics, count > 9 ? "9+" : count.ToString(), font, new Rectangle(101, 0, 17, Height), accent, StringAlignment.Center);
+                Visual.Text(e.Graphics, count > 9 ? "9+" : count.ToString(), font, Visual.Rect(104, 0, 17, 36), accent, StringAlignment.Center);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -100,7 +100,7 @@ namespace ResearchWorkbench
             if (!tracking) return;
             Point cursor = Cursor.Position;
             int dx = cursor.X - mouseDown.X, dy = cursor.Y - mouseDown.Y;
-            if (!dragging && (Math.Abs(dx) >= 6 || Math.Abs(dy) >= 6))
+            if (!dragging && (Math.Abs(dx) >= Visual.Px(6) || Math.Abs(dy) >= Visual.Px(6)))
             {
                 dragging = true;
                 Cursor = Cursors.SizeAll;
@@ -151,7 +151,7 @@ namespace ResearchWorkbench
         internal TodoList()
         {
             BorderStyle = BorderStyle.None; BackColor = Visual.Canvas;
-            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = 93; IntegralHeight = false;
+            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = Visual.Px(93); IntegralHeight = false;
             AccessibleName = "四象限待办列表";
             AccessibleDescription = "点击任务或按 Enter 查看完整详情。";
         }
@@ -162,30 +162,36 @@ namespace ResearchWorkbench
             var task = (TodoTask)Items[e.Index];
             bool selected = (e.State & DrawItemState.Selected) != 0;
             var accent = Visual.Accent[Quadrant];
-            var row = Rectangle.Inflate(e.Bounds, -1, -4);
+            var row = Rectangle.Inflate(e.Bounds, -Visual.Px(1), -Visual.Px(4));
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var background = new SolidBrush(Visual.Canvas)) e.Graphics.FillRectangle(background, e.Bounds);
-            using (var path = Visual.Rounded(row, 11))
+            using (var path = Visual.Rounded(row, Visual.Px(11)))
             using (var fill = new SolidBrush(selected ? Visual.Tint[Quadrant] : Visual.White))
             using (var line = new Pen(selected ? Color.FromArgb((3 * 255 + accent.R) / 4, (3 * 255 + accent.G) / 4, (3 * 255 + accent.B) / 4) : Visual.Line))
             {
                 e.Graphics.FillPath(fill, path);
                 e.Graphics.DrawPath(line, path);
             }
-            Visual.Fill(e.Graphics, new Rectangle(row.X + 13, row.Y + 17, 6, 6), 3, accent);
-            Visual.Text(e.Graphics, task.title, title, new Rectangle(row.X + 27, row.Y + 10, row.Width - 58, 39), Visual.Ink, wrap: true);
-            using (var chevron = new Pen(Visual.Muted, 1.35f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                e.Graphics.DrawLines(chevron, new[] { new Point(row.Right - 19, row.Y + 16), new Point(row.Right - 15, row.Y + 20), new Point(row.Right - 19, row.Y + 24) });
+            Visual.Fill(e.Graphics, Within(row, 13, 17, 6, 6), Visual.Px(3), accent);
+            Visual.Text(e.Graphics, task.title, title, Within(row, 27, 10, 0, 39, 58), Visual.Ink, wrap: true);
+            using (var chevron = new Pen(Visual.Muted, 1.35f * Visual.Scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                e.Graphics.DrawLines(chevron, new[] { new Point(row.Right - Visual.Px(19), row.Y + Visual.Px(16)), new Point(row.Right - Visual.Px(15), row.Y + Visual.Px(20)), new Point(row.Right - Visual.Px(19), row.Y + Visual.Px(24)) });
             int value = Math.Max(0, Math.Min(100, task.progress));
             var due = string.IsNullOrEmpty(task.endAt) ? "未设置截止时间" : "截止 " + task.endAt.Replace('T', ' ');
             string stars = new string('★', Math.Max(0, Math.Min(5, task.priority)));
-            Visual.Text(e.Graphics, due, caption, new Rectangle(row.X + 27, row.Y + 49, row.Width - 103, 15), Visual.Muted);
-            Visual.Text(e.Graphics, stars, caption, new Rectangle(row.Right - 72, row.Y + 49, 58, 15), accent, StringAlignment.Far);
+            Visual.Text(e.Graphics, due, caption, Within(row, 27, 49, 0, 15, 103), Visual.Muted);
+            Visual.Text(e.Graphics, stars, caption, Within(row, -72, 49, 58, 15), accent, StringAlignment.Far);
             if (!task.showProgress) return;
-            var track = new Rectangle(row.X + 27, row.Y + 73, row.Width - 83, 4);
-            Visual.Fill(e.Graphics, track, 2, Visual.Line);
-            if (value > 0) Visual.Fill(e.Graphics, new Rectangle(track.X, track.Y, Math.Max(2, track.Width * value / 100), 4), 2, accent);
-            Visual.Text(e.Graphics, value + "%", caption, new Rectangle(row.Right - 54, row.Y + 66, 40, 17), Visual.Muted, StringAlignment.Far);
+            var track = Within(row, 27, 73, 0, 4, 83);
+            Visual.Fill(e.Graphics, track, Visual.Px(2), Visual.Line);
+            if (value > 0) Visual.Fill(e.Graphics, new Rectangle(track.X, track.Y, Math.Max(Visual.Px(2), track.Width * value / 100), track.Height), Visual.Px(2), accent);
+            Visual.Text(e.Graphics, value + "%", caption, Within(row, -54, 66, 40, 17), Visual.Muted, StringAlignment.Far);
+        }
+
+        private static Rectangle Within(Rectangle row, int x, int y, int width, int height, int inset = 0)
+        {
+            int left = (x < 0 ? row.Right : row.Left) + Visual.Px(x);
+            return new Rectangle(left, row.Top + Visual.Px(y), inset > 0 ? row.Width - Visual.Px(inset) : Visual.Px(width), Visual.Px(height));
         }
 
         protected override void Dispose(bool disposing)
@@ -211,15 +217,15 @@ namespace ResearchWorkbench
         {
             Text = "科研工作台 Todo";
             StartPosition = FormStartPosition.Manual; FormBorderStyle = FormBorderStyle.None;
-            ClientSize = new Size(392, 428); ShowInTaskbar = false; TopMost = true;
+            AutoScaleMode = AutoScaleMode.None; ClientSize = Visual.Size(392, 428); ShowInTaskbar = false; TopMost = true;
             BackColor = Visual.Canvas; DoubleBuffered = true; KeyPreview = true;
             Visual.Clip(this, 24);
-            caption = LabelAt(new Rectangle(22, 15, 195, 23), bodyFont, Visual.Muted);
-            header = LabelAt(new Rectangle(22, 37, 260, 36), headingFont, Visual.Ink);
-            connection = LabelAt(new Rectangle(22, 395, 224, 22), bodyFont, Visual.Muted);
-            empty = LabelAt(new Rectangle(22, 136, 348, 100), bodyFont, Visual.Muted);
+            caption = LabelAt(Visual.Rect(22, 15, 195, 23), bodyFont, Visual.Muted);
+            header = LabelAt(Visual.Rect(22, 37, 260, 36), headingFont, Visual.Ink);
+            connection = LabelAt(Visual.Rect(22, 395, 224, 22), bodyFont, Visual.Muted);
+            empty = LabelAt(Visual.Rect(22, 136, 348, 100), bodyFont, Visual.Muted);
             empty.TextAlign = ContentAlignment.MiddleCenter;
-            List.SetBounds(20, 84, 352, 250);
+            List.Bounds = Visual.Rect(20, 84, 352, 250);
             Pin = ButtonAt("固定", 286, 15, 50, 27);
             ClosePanel = ButtonAt("×", 342, 15, 30, 27);
             ClosePanel.AccessibleName = "收起清单";
@@ -239,7 +245,7 @@ namespace ResearchWorkbench
 
         private Button ButtonAt(string text, int x, int y, int width, int height)
         {
-            var button = new Button { Text = text, Bounds = new Rectangle(x, y, width, height), Font = buttonFont,
+            var button = new Button { Text = text, Bounds = Visual.Rect(x, y, width, height), Font = buttonFont,
                 FlatStyle = FlatStyle.Flat, ForeColor = Visual.Ink, BackColor = Visual.White, Cursor = Cursors.Hand };
             button.FlatAppearance.BorderSize = 0;
             button.FlatAppearance.MouseOverBackColor = Color.FromArgb(231, 237, 247);
@@ -250,11 +256,11 @@ namespace ResearchWorkbench
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var border = Visual.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 24))
+            using (var border = Visual.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Visual.Px(24)))
             using (var line = new Pen(Visual.Line))
             {
                 e.Graphics.DrawPath(line, border);
-                e.Graphics.DrawLine(line, 19, 75, Width - 19, 75);
+                e.Graphics.DrawLine(line, Visual.Px(19), Visual.Px(75), Width - Visual.Px(19), Visual.Px(75));
             }
         }
 
@@ -265,7 +271,7 @@ namespace ResearchWorkbench
             if (clip == visible) return;
             clip = visible;
             Region previous = Region;
-            using (var shape = Visual.Rounded(ClientRectangle, 24))
+            using (var shape = Visual.Rounded(ClientRectangle, Visual.Px(24)))
             {
                 var next = new Region(shape);
                 next.Intersect(visible);
@@ -324,7 +330,7 @@ namespace ResearchWorkbench
         private readonly Font caption = Visual.Font(12);
         private readonly FlowLayoutPanel content;
 
-        internal TaskDetail(TodoTask task, int quadrant)
+        internal TaskDetail(TodoTask task, int quadrant, bool editable = true)
         {
             Text = "待办详情";
             ShowInTaskbar = false;
@@ -332,17 +338,17 @@ namespace ResearchWorkbench
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.None;
             BackColor = Visual.Canvas;
-            ClientSize = new Size(456, 408);
+            AutoScaleMode = AutoScaleMode.None; ClientSize = Visual.Size(456, 408);
             Visual.Clip(this, 22);
-            var category = new Label { Bounds = new Rectangle(21, 13, 340, 28), Font = caption, ForeColor = Visual.Accent[quadrant],
+            var category = new Label { Bounds = Visual.Rect(21, 13, 340, 28), Font = caption, ForeColor = Visual.Accent[quadrant],
                 TextAlign = ContentAlignment.MiddleLeft, Text = "待办详情  ·  " + Visual.Labels[quadrant] };
-            var close = new Button { Bounds = new Rectangle(401, 13, 32, 28), Font = body, FlatStyle = FlatStyle.Flat,
+            var close = new Button { Bounds = Visual.Rect(401, 13, 32, 28), Font = body, FlatStyle = FlatStyle.Flat,
                 Text = "×", AccessibleName = "关闭详情", BackColor = Visual.White, DialogResult = DialogResult.Cancel };
             close.FlatAppearance.BorderSize = 0;
             Visual.Clip(close, 9);
-            var card = new Panel { Bounds = new Rectangle(18, 49, 420, 341), BackColor = Visual.White };
+            var card = new Panel { Bounds = Visual.Rect(18, 49, 420, 341), BackColor = Visual.White };
             Visual.Clip(card, 16);
-            content = new FlowLayoutPanel { Bounds = new Rectangle(13, 14, 394, 312), AutoScroll = true, WrapContents = false,
+            content = new FlowLayoutPanel { Bounds = Visual.Rect(13, 14, 394, 312), AutoScroll = true, WrapContents = false,
                 FlowDirection = FlowDirection.TopDown, BackColor = Visual.White, AccessibleName = "完整标题、时间和备注", TabStop = true };
             Append(task.title, heading, Visual.Ink, 14);
             if (!string.IsNullOrWhiteSpace(task.startAt)) Append("开始  " + task.startAt.Replace('T', ' '), caption, Visual.Muted);
@@ -356,7 +362,11 @@ namespace ResearchWorkbench
                 Append(task.note, body, Visual.Ink);
             }
             card.Controls.Add(content);
-            Controls.AddRange(new Control[] { category, close, card });
+            var edit = new Button { Bounds = Visual.Rect(323, 13, 68, 28), Font = body, FlatStyle = FlatStyle.Flat,
+                Text = "编辑", ForeColor = Visual.Blue, BackColor = Visual.White, DialogResult = DialogResult.Retry, Enabled = editable };
+            edit.FlatAppearance.BorderSize = 0;
+            Visual.Clip(edit, 9);
+            Controls.AddRange(new Control[] { category, close, card, edit });
             CancelButton = close;
             Shown += (sender, e) => content.Focus();
             content.MouseEnter += (sender, e) => content.Focus();
@@ -365,7 +375,7 @@ namespace ResearchWorkbench
         private void Append(string text, Font font, Color color, int after = 6, int before = 0)
         {
             content.Controls.Add(new Label { Text = text, Font = font, ForeColor = color,
-                AutoSize = true, MaximumSize = new Size(369, 0), Margin = new Padding(1, before, 0, after), UseMnemonic = false });
+                AutoSize = true, MaximumSize = Visual.Size(369, 0), Margin = new Padding(Visual.Px(1), Visual.Px(before), 0, Visual.Px(after)), UseMnemonic = false });
         }
 
         internal string FullText { get { return string.Join("\n", content.Controls.Cast<Label>().Select(label => label.Text)); } }
@@ -387,28 +397,28 @@ namespace ResearchWorkbench
         internal int Number { get { return slider == null ? (int)number.Value : slider.Value; } }
         internal ValueDialog(string title, string confirm, bool numeric, int initial, bool opacity = false)
         {
-            Text = title; ClientSize = new Size(315, 118); TopMost = true; ShowInTaskbar = false;
+            Text = title; AutoScaleMode = AutoScaleMode.None; ClientSize = Visual.Size(315, 118); TopMost = true; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = MaximizeBox = false; BackColor = Visual.Canvas;
             if (opacity)
             {
-                var amount = new Label { Bounds = new Rectangle(246, 24, 52, 25), Text = initial + "%", TextAlign = ContentAlignment.MiddleRight };
-                slider = new TrackBar { Bounds = new Rectangle(12, 14, 237, 42), Minimum = 30, Maximum = 100, TickFrequency = 10, Value = initial };
+                var amount = new Label { Bounds = Visual.Rect(246, 24, 52, 25), Text = initial + "%", TextAlign = ContentAlignment.MiddleRight };
+                slider = new TrackBar { Bounds = Visual.Rect(12, 14, 237, 42), Minimum = 30, Maximum = 100, TickFrequency = 10, Value = initial };
                 slider.ValueChanged += (sender, e) => { amount.Text = Number + "%"; if (Preview != null) Preview(Number); };
                 Controls.AddRange(new Control[] { slider, amount });
             }
             else if (numeric)
             {
-                number = new NumericUpDown { Bounds = new Rectangle(14, 18, 286, 25), Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, initial)) };
+                number = new NumericUpDown { Bounds = Visual.Rect(14, 18, 286, 25), Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, initial)) };
                 Controls.Add(number);
             }
             else
             {
-                text = new TextBox { Bounds = new Rectangle(14, 18, 286, 25), MaxLength = 120 };
+                text = new TextBox { Bounds = Visual.Rect(14, 18, 286, 25), MaxLength = 120 };
                 Controls.Add(text);
             }
-            var ok = new Button { Text = confirm, Bounds = new Rectangle(143, 69, 75, 32), DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "取消", Bounds = new Rectangle(225, 69, 75, 32), DialogResult = DialogResult.Cancel };
+            var ok = new Button { Text = confirm, Bounds = Visual.Rect(143, 69, 75, 32), DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "取消", Bounds = Visual.Rect(225, 69, 75, 32), DialogResult = DialogResult.Cancel };
             Controls.AddRange(new Control[] { ok, cancel });
             AcceptButton = ok; CancelButton = cancel;
         }

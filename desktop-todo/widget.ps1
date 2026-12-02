@@ -1,11 +1,12 @@
 ﻿param([Parameter(Mandatory = $true)][string]$Node, [switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
 $local = if ($env:WORKBENCH_TODO_HOME) { $env:WORKBENCH_TODO_HOME } else { Join-Path $env:LOCALAPPDATA 'ResearchWorkbenchTodo' }
-$files = @('widget.cs', 'widget-support.cs', 'widget-views.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$files = @('widget.cs', 'widget-support.cs', 'widget-views.cs', 'widget-edit.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $icon = Join-Path $PSScriptRoot 'todo.ico'
+$manifest = Join-Path $PSScriptRoot 'widget.manifest'
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
-    $parts = foreach ($file in ($files + $icon)) {
+    $parts = foreach ($file in ($files + $icon + $manifest)) {
         $hash = $sha.ComputeHash([IO.File]::ReadAllBytes($file))
         [BitConverter]::ToString($hash, 0, 8).Replace('-', '')
     }
@@ -20,7 +21,7 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw '找不到 Windows 自带的 .NET Framework 编译器。' }
     $temporary = Join-Path $binaryFolder ("build-" + [Guid]::NewGuid().ToString('N') + '.exe')
     try {
-        & $compiler /nologo /target:winexe /optimize+ /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/win32icon:$icon" "/out:$temporary" $files
+        & $compiler /nologo /target:winexe /optimize+ /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/win32icon:$icon" "/win32manifest:$manifest" "/out:$temporary" $files
         if ($LASTEXITCODE -ne 0) { throw '无法构建科研工作台桌面 Todo。' }
         try { [IO.File]::Move($temporary, $binary) }
         catch [IO.IOException] { if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw } }

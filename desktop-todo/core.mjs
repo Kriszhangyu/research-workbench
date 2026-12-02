@@ -46,11 +46,26 @@ export function blank() {
 
 export function replaceSnapshot(state, input) {
   const snapshot = cleanSnapshot(input);
+  if (JSON.stringify(state.snapshot) === JSON.stringify(snapshot)) return false;
   state.snapshot = snapshot;
   const old = state.notices[snapshot.space] ?? {};
   const active = new Set(snapshot.tasks.filter(t => !t.completed && t.endAt).map(noticeKey));
   state.notices[snapshot.space] = Object.fromEntries(Object.entries(old).filter(([key]) => active.has(key)));
-  return snapshot;
+  return true;
+}
+
+function taskEdit(task, fields) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error('缺少待办修改内容。');
+  const allowed = ['title', 'note', 'quadrant', 'priority', 'startAt', 'endAt', 'progress', 'showProgress', 'remind'];
+  const keys = Object.keys(fields);
+  if (!keys.length || keys.some(key => !allowed.includes(key))) throw new Error('无效的待办修改项。');
+  const combined = { ...task, ...fields };
+  if (!quadrants.includes(combined.quadrant) || !priorities.has(combined.priority)
+      || !Number.isInteger(combined.progress) || combined.progress < 0 || combined.progress > 100
+      || typeof combined.showProgress !== 'boolean' || typeof combined.remind !== 'boolean') throw new Error('请检查象限、星级和进度。');
+  const values = { ...combined, ...taskFields(combined) };
+  if (keys.includes('startAt') || keys.includes('endAt')) keys.push('startAt', 'endAt');
+  return Object.fromEntries(keys.map(key => [key, values[key]]));
 }
 
 export function queueAction(state, body) {
@@ -60,11 +75,12 @@ export function queueAction(state, body) {
   const entry = { id, space: state.snapshot.space };
   if (body.kind === 'add') Object.assign(entry, { kind: 'add', fields: taskFields(body.fields) });
   else {
-    const task = state.snapshot.tasks.find(t => t.id === body.task);
-    if (!task || task.completed) throw new Error('此待办已完成或不存在。');
+    const task = visibleTasks(state).find(t => t.id === body.task);
+    if (!task || task.completed || task.pendingComplete) throw new Error('此待办已完成或不存在。');
     if (body.kind === 'complete') Object.assign(entry, { kind: 'complete', task: task.id });
     else if (body.kind === 'progress' && Number.isInteger(body.value) && body.value >= 0 && body.value <= 100) Object.assign(entry, { kind: 'progress', task: task.id, value: body.value });
     else if (body.kind === 'remind' && typeof body.value === 'boolean') Object.assign(entry, { kind: 'remind', task: task.id, value: body.value });
+    else if (body.kind === 'edit') Object.assign(entry, { kind: 'edit', task: task.id, fields: taskEdit(task, body.fields) });
     else throw new Error('无效的待办操作。');
   }
   state.queue.push(entry);
@@ -82,6 +98,7 @@ export function visibleTasks(state) {
     if (operation.kind === 'complete') task.pendingComplete = true;
     if (operation.kind === 'progress') task.progress = operation.value;
     if (operation.kind === 'remind') task.remind = operation.value;
+    if (operation.kind === 'edit') Object.assign(task, operation.fields);
   }
   return tasks;
 }

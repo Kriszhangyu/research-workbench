@@ -54,9 +54,13 @@ const server = createServer(async (req, res) => {
     let result = {};
     switch (req.url) {
       case '/sync': {
-        const current = replaceSnapshot(state, input);
-        if (Array.isArray(input.ack)) state.queue = state.queue.filter(item => item.space !== current.space || !input.ack.includes(item.id));
-        result = { operations: pendingActions(state) };
+        const changed = replaceSnapshot(state, input);
+        const edits = input.edits === true;
+        const previousLength = state.queue.length;
+        if (Array.isArray(input.ack)) state.queue = state.queue.filter(item => item.space !== state.snapshot.space
+          || (item.kind === 'edit' && !edits) || !input.ack.includes(item.id));
+        result = { operations: pendingActions(state).filter(item => item.kind !== 'edit' || edits) };
+        if (!changed && previousLength === state.queue.length) return send(res, 200, result);
         break;
       }
       case '/queue': result = queueAction(state, input); break;

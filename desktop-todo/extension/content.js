@@ -27,7 +27,7 @@ async function sync() {
       const data = key ? read(key) : null;
       if (data && (!Array.isArray(data.projects) || (data.tasks !== undefined && !Array.isArray(data.tasks)))) return;
       const acked = read(ledger) ?? [];
-      const reply = await chrome.runtime.sendMessage({ kind: 'sync', payload: { space, signedIn: Boolean(key), tasks: snapshot(data), ack: acked.slice(-200) } });
+      const reply = await chrome.runtime.sendMessage({ kind: 'sync', payload: { space, signedIn: Boolean(key), edits: true, tasks: snapshot(data), ack: acked.slice(-200) } });
       if (!key || !reply?.operations?.length || activeKey() !== key) return;
       const oldValue = localStorage.getItem(key);
       const current = oldValue === null
@@ -45,6 +45,11 @@ async function sync() {
         } else if (task && op.kind === 'complete' && !task.completed) { task.completed = currentMinute(); changed = true; }
         else if (task && op.kind === 'progress' && !task.completed) { task.progress = op.value; changed = true; }
         else if (task && op.kind === 'remind' && !task.completed) { task.remind = op.value; changed = true; }
+        else if (task && op.kind === 'edit' && !task.completed) {
+          Object.assign(task, op.fields);
+          if (task.startAt || task.endAt) delete task.planned;
+          changed = true;
+        }
         before.add(op.id);
       }
       if (changed) {
@@ -54,7 +59,7 @@ async function sync() {
       }
       const ack = [...before].slice(-200);
       localStorage.setItem(ledger, JSON.stringify(ack));
-      await chrome.runtime.sendMessage({ kind: 'sync', payload: { space, signedIn: true, tasks: snapshot(current), ack } });
+      await chrome.runtime.sendMessage({ kind: 'sync', payload: { space, signedIn: true, edits: true, tasks: snapshot(current), ack } });
     });
   } catch { /* The next tick resumes synchronization after the local app restarts. */ }
   finally { busy = false; }

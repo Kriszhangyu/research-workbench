@@ -244,9 +244,22 @@ namespace ResearchWorkbench
         internal static readonly string[] Labels = { "重要紧急", "重要不紧急", "紧急不重要", "不重要不紧急" };
         internal static readonly string[] Keys = { "urgentImportant", "important", "urgent", "neither" };
 
+        internal static float Scale { get; private set; }
+
+        internal static void Initialize(string testDpi)
+        {
+            using (var screen = Graphics.FromHwnd(IntPtr.Zero)) Scale = screen.DpiX / 96f;
+            int dpi;
+            if (int.TryParse(testDpi, out dpi) && dpi >= 96 && dpi <= 288) Scale = dpi / 96f;
+        }
+
+        internal static int Px(int size) { return (int)Math.Round(size * Scale); }
+        internal static Rectangle Rect(int x, int y, int width, int height) { return new Rectangle(Px(x), Px(y), Px(width), Px(height)); }
+        internal static Size Size(int width, int height) { return new Size(Px(width), Px(height)); }
+
         internal static Font Font(float pixels, FontStyle style = FontStyle.Regular)
         {
-            return new Font("Microsoft YaHei UI", pixels, style, GraphicsUnit.Pixel);
+            return new Font("Microsoft YaHei UI", pixels * Scale, style, GraphicsUnit.Pixel);
         }
 
         internal static GraphicsPath Rounded(Rectangle rect, int radius)
@@ -271,7 +284,7 @@ namespace ResearchWorkbench
         internal static void Clip(Control control, int radius)
         {
             var old = control.Region;
-            using (var path = Rounded(control.ClientRectangle, radius)) control.Region = new Region(path);
+            using (var path = Rounded(control.ClientRectangle, Px(radius))) control.Region = new Region(path);
             if (old != null) old.Dispose();
         }
 

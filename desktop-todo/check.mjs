@@ -1,3 +1,6 @@
+import { runInNewContext } from 'node:vm';
+import { webcrypto } from 'node:crypto';
+import { stat, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFile, mkdtemp } from 'node:fs/promises';
@@ -51,6 +54,44 @@ try {
   task.endAt = due(21);
   await request('/sync', { space, signedIn, tasks: [task] });
   assert.equal((await request('/notices', {})).notices.length, 1);
+  const account = 'research-workbench.last-account.v1';
+  const key = 'daily-phd-research-workbench.v1.account.test';
+  const origin = 'https://kriszhangyu.github.io';
+  const local = new Map([[account, 'test'], [key, JSON.stringify({ projects: [{ id: 'untouched' }], tasks: [task] })]]);
+  const browserSpace = Buffer.from(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(origin + '/' + key))).toString('hex');
+  await request('/sync', { space: browserSpace, signedIn, tasks: [task] });
+  const edit = await request('/queue', { kind: 'edit', task: task.id, fields: { title: 'Edited on desktop', quadrant: 'important', progress: 45, showProgress: false } });
+  assert.equal((await request('/state')).tasks[0].title, 'Edited on desktop');
+  assert.equal((await request('/sync', { space: browserSpace, signedIn, tasks: [task], ack: [edit.id] })).operations.length, 0);
+  assert.equal((await request('/state')).pending, 1);
+  const webpage = JSON.parse(local.get(key));
+  webpage.tasks[0].note = 'Edited on website';
+  local.set(key, JSON.stringify(webpage));
+  const content = await readFile(new URL('./extension/content.js', import.meta.url), 'utf8');
+  let storageEvents = 0;
+  const sync = runInNewContext(content + '\nsync', {
+    TextEncoder, crypto: webcrypto, location: { origin, href: origin + '/research-workbench/' },
+    localStorage: { getItem: name => local.get(name) ?? null, setItem: (name, value) => local.set(name, value) },
+    chrome: { runtime: { id: 'test-extension', sendMessage: message => request('/sync', message.payload) } },
+    navigator: { locks: { request: (name, options, callback) => callback({}) } },
+    window: { addEventListener() {}, dispatchEvent() { storageEvents++; } }, StorageEvent: class {}, setInterval() {},
+  });
+  for (let attempt = 0; attempt < 25 && (await request('/state')).pending; attempt++) await wait(20);
+  assert.equal((await request('/state')).pending, 0);
+  const browserTask = JSON.parse(local.get(key)).tasks[0];
+  assert.equal(browserTask.title, 'Edited on desktop');
+  assert.equal(browserTask.progress, 45);
+  assert.equal(browserTask.showProgress, false);
+  assert.equal(browserTask.note, 'Edited on website');
+  assert.equal((await request('/state')).tasks[0].note, browserTask.note);
+  assert.equal(storageEvents, 1);
+  assert.equal(JSON.parse(local.get(key)).projects[0].id, 'untouched');
+  const statePath = join(directory, 'desktop-state.json');
+  const written = (await stat(statePath)).mtimeMs;
+  await wait(30);
+  await sync();
+  assert.equal((await stat(statePath)).mtimeMs, written);
+  await request('/sync', { space, signedIn, tasks: [task] });
   const result = await request('/queue', { kind: 'complete', task: task.id });
   assert.equal((await request('/state')).tasks[0].pendingComplete, true);
   task.completed = '2026-12-02';
@@ -83,5 +124,12 @@ try {
   assert.equal((await request('/state')).pending, 0);
   const returned = await request('/sync', { space, signedIn, tasks: [task] });
   assert.equal(returned.operations.length, 1);
-  console.log('Reminder timing, deduplication, authentication, preferences, pending writes, account switch, and WorkBuddy MCP passed.');
-} finally { proc.kill(); }
+  console.log('Reminder timing, deduplication, authentication, preferences, pending writes, two-way edit, unchanged sync, account switch, and WorkBuddy MCP passed.');
+} finally {
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const stopped = new Promise(resolve => proc.once('close', resolve));
+    proc.kill();
+    await stopped;
+  }
+  await rm(directory, { recursive: true, force: true });
+}

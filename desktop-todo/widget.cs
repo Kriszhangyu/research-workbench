@@ -21,7 +21,7 @@ namespace ResearchWorkbench
         private readonly Icon todoIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         private readonly NotifyIcon tray = new NotifyIcon { Text = "科研工作台 Todo" };
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
-        private readonly Timer poll = new Timer { Interval = 3000 };
+        private readonly Timer poll = new Timer { Interval = 5000 };
         private readonly Timer intent = new Timer { Interval = 55 };
         private readonly Timer animation = new Timer { Interval = 15 };
         private readonly Stopwatch time = Stopwatch.StartNew();
@@ -36,7 +36,7 @@ namespace ResearchWorkbench
         private Point from, target;
         private double fromOpacity, targetOpacity;
         private int animationDuration, animationFrames, dockEdge;
-        private bool dockOnLeft;
+        private bool dockOnLeft, testing;
         private Rectangle lastArea;
 
         internal TodoDock(TodoService service, string state)
@@ -48,7 +48,7 @@ namespace ResearchWorkbench
             tabs = Enumerable.Range(0, 4).Select(i => new DockTab(i)).ToArray();
             foreach (DockTab tab in tabs)
             {
-                tab.Entered += () => { if (!intent.Enabled) intent.Start(); };
+                tab.Entered += () => { if (!testing && !intent.Enabled) intent.Start(); };
                 tab.Chosen += index => { if (selected == index && openedByClick) Close(index); else Open(index, true); };
                 tab.DragBegan += () => { dragging = true; Close(); };
                 tab.Dropped += MoveTab;
@@ -70,16 +70,16 @@ namespace ResearchWorkbench
             panel.OpenWeb.Click += (sender, e) => OpenWeb();
             panel.ClosePanel.Click += (sender, e) => Close(selected);
             panel.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Escape) { Close(selected); e.SuppressKeyPress = true; } };
-            panel.List.MouseClick += (sender, e) =>
+            panel.List.MouseClick += async (sender, e) =>
             {
                 int row = panel.List.IndexFromPoint(e.Location);
-                if (e.Button == MouseButtons.Left && row >= 0) ShowTask((TodoTask)panel.List.Items[row]);
+                if (e.Button == MouseButtons.Left && row >= 0) await ShowTask((TodoTask)panel.List.Items[row]);
             };
-            panel.List.KeyDown += (sender, e) =>
+            panel.List.KeyDown += async (sender, e) =>
             {
                 if (e.KeyCode != Keys.Enter || SelectedTask == null) return;
                 e.SuppressKeyPress = true;
-                ShowTask(SelectedTask);
+                await ShowTask(SelectedTask);
             };
             panel.Pin.Click += (sender, e) => { pinned = !pinned; panel.SetPin(pinned); };
             panel.AddTask.Click += async (sender, e) => await AddTask();
@@ -182,8 +182,8 @@ namespace ResearchWorkbench
         {
             var tab = tabs[index];
             bool left = layout.Spots[index].left;
-            int x = left ? tab.Right + 11 : tab.Left - panel.Width - 11;
-            int y = Math.Max(lastArea.Top + 4, Math.Min(tab.Top - 27, lastArea.Bottom - panel.Height - 4));
+            int x = left ? tab.Right + Visual.Px(11) : tab.Left - panel.Width - Visual.Px(11);
+            int y = Math.Max(lastArea.Top + 4, Math.Min(tab.Top - Visual.Px(27), lastArea.Bottom - panel.Height - 4));
             return new Point(x, y);
         }
 
@@ -201,7 +201,7 @@ namespace ResearchWorkbench
             SetDockEdge(index);
             if (!showing || moveAcross || Math.Abs(end.X - panel.Left) > 32)
             {
-                panel.Location = new Point(end.X + (dockOnLeft ? -29 : 29), end.Y);
+                panel.Location = new Point(end.X + (dockOnLeft ? -Visual.Px(29) : Visual.Px(29)), end.Y);
                 panel.Opacity = startOpacity = .16;
                 panel.ClipAtDock(dockEdge, dockOnLeft);
                 if (!showing) panel.Show();
@@ -221,14 +221,14 @@ namespace ResearchWorkbench
             selected = -1;
             pinned = openedByClick = false;
             var pos = PanelPosition(index);
-            Animate(new Point(pos.X + (dockOnLeft ? -29 : 29), panel.Top), panel.Opacity, 0, 175);
+            Animate(new Point(pos.X + (dockOnLeft ? -Visual.Px(29) : Visual.Px(29)), panel.Top), panel.Opacity, 0, 175);
             UpdateTabs();
         }
 
         private void SetDockEdge(int index)
         {
             dockOnLeft = layout.Spots[index].left;
-            dockEdge = dockOnLeft ? tabs[index].Right + 2 : tabs[index].Left - 2;
+            dockEdge = dockOnLeft ? tabs[index].Right + Visual.Px(2) : tabs[index].Left - Visual.Px(2);
         }
 
         private void Animate(Point destination, double opacityStart, double opacityEnd, int duration)
@@ -237,7 +237,7 @@ namespace ResearchWorkbench
             target = destination;
             fromOpacity = opacityStart;
             targetOpacity = opacityEnd;
-            animationDuration = duration;
+            animationDuration = SystemInformation.IsMenuAnimationEnabled ? duration : 1;
             animationFrames = 0;
             animationStarted = time.ElapsedMilliseconds;
             animation.Start();
@@ -246,7 +246,7 @@ namespace ResearchWorkbench
         private void AnimateFrame()
         {
             double fraction = Math.Min(1, (time.ElapsedMilliseconds - animationStarted) / (double)animationDuration);
-            double eased = targetOpacity == 0 ? fraction * fraction : 1 - Math.Pow(1 - fraction, 3);
+            double eased = targetOpacity == 0 ? fraction * fraction * (2 - fraction) : 1 - Math.Pow(1 - fraction, 3);
             panel.Location = new Point((int)Math.Round(from.X + (target.X - from.X) * eased), (int)Math.Round(from.Y + (target.Y - from.Y) * eased));
             panel.ClipAtDock(dockEdge, dockOnLeft);
             panel.Opacity = fromOpacity + (targetOpacity - fromOpacity) * eased;
@@ -317,16 +317,22 @@ namespace ResearchWorkbench
             finally { dialogDepth--; }
         }
 
-        private void ShowTask(TodoTask task)
+        private async Task ShowTask(TodoTask task)
         {
             if (selected < 0 || dialogDepth > 0) return;
             dialogDepth++;
             try
             {
-                using (var detail = new TaskDetail(task, selected))
+                using (var detail = new TaskDetail(task, selected, snapshot.linked && !unavailable))
                 {
                     detail.Icon = todoIcon;
-                    detail.ShowDialog(panel);
+                    if (detail.ShowDialog(panel) != DialogResult.Retry) return;
+                }
+                using (var editor = new TaskEditor(task))
+                {
+                    editor.Icon = todoIcon;
+                    if (editor.ShowDialog(panel) == DialogResult.OK && editor.Changes.Count > 0)
+                        await Apply("/queue", new { kind = "edit", task = task.id, fields = editor.Changes });
                 }
             }
             finally { dialogDepth--; }
@@ -400,6 +406,7 @@ namespace ResearchWorkbench
 
         internal void Verify(string report)
         {
+            testing = true;
             snapshot = new Snapshot { linked = true, drafts = new Draft[0], preferences = snapshot.preferences, tasks = new[] {
                 new TodoTask { id="test-1", title="核对本周项目进度并把本轮研究的所有修改逐项整理成一份能够复核的清单", note="第一项：复查数据。\n第二项：核实图表与正文。", startAt="2026-12-08T08:00", quadrant=Visual.Keys[0], endAt="2026-12-09T16:00", priority=4, progress=65, showProgress=true, remind=true },
                 new TodoTask { id="test-2", title="整理会议记录", quadrant=Visual.Keys[0], priority=2 }
@@ -407,7 +414,7 @@ namespace ResearchWorkbench
             Refresh();
             Open(0, true);
             WaitForAnimation();
-            if (panel.Opacity != 1 || !panel.Visible || panel.List.Items.Count != 2 || animationFrames < 3) throw new InvalidOperationException("四象限窗口展开测试失败。");
+            if (panel.Opacity != 1 || !panel.Visible || panel.List.Items.Count != 2 || animationFrames == 0) throw new InvalidOperationException("Panel open: opacity=" + panel.Opacity + " visible=" + panel.Visible + " rows=" + panel.List.Items.Count + " frames=" + animationFrames);
             panel.List.SelectedIndex = 0;
             SavePreview(Path.ChangeExtension(report, ".png"));
             var task = (TodoTask)panel.List.SelectedItem;
@@ -422,12 +429,21 @@ namespace ResearchWorkbench
                     preview.Save(Path.Combine(Path.GetDirectoryName(report), "detail.png"));
                 }
             }
+            using (var editor = new TaskEditor(task))
+            {
+                editor.Show(panel);
+                using (var preview = new Bitmap(editor.Width, editor.Height))
+                {
+                    editor.DrawToBitmap(preview, editor.ClientRectangle);
+                    preview.Save(Path.Combine(Path.GetDirectoryName(report), "edit.png"));
+                }
+            }
             Open(1, true);
             WaitForAnimation();
             if (selected != 1 || panel.List.Items.Count != 0) throw new InvalidOperationException("象限切换测试失败。");
             Close();
             WaitForAnimation();
-            if (panel.Visible || animation.Enabled || animationFrames < 3) throw new InvalidOperationException("收起动画测试失败。");
+            if (panel.Visible || animation.Enabled || animationFrames == 0) throw new InvalidOperationException("收起动画测试失败。");
             var initial = tabs.Select(tab => tab.Bounds).ToArray();
             tabs[1].Top = lastArea.Top + 30;
             MoveTab(1, new Point(lastArea.Left + 1, lastArea.Top + 30));
@@ -440,17 +456,17 @@ namespace ResearchWorkbench
             snapshot.preferences.opacity = 55;
             Refresh();
             if (tabs.Any(tab => !tab.Visible || Math.Abs(tab.Opacity - .55) > .02)) throw new InvalidOperationException("标签恢复和透明度测试失败。");
-            File.WriteAllText(report, "PASS: native windows, open/switch/collapse, independent docking, persisted placement, hide/restore and opacity.");
+            File.WriteAllText(report, "PASS: DPI " + (Visual.Scale * 96) + " native windows, full task details, open/switch/collapse, independent docking, persisted placement, hide/restore and opacity.");
         }
 
         private void SavePreview(string output)
         {
-            using (var preview = new Bitmap(panel.Width + DockTab.TabSize.Width + 29, panel.Height + 20))
+            using (var preview = new Bitmap(panel.Width + DockTab.TabSize.Width + Visual.Px(29), panel.Height + Visual.Px(20)))
             using (var graphics = Graphics.FromImage(preview))
             {
                 graphics.Clear(Color.FromArgb(222, 230, 245));
-                CopyPreview(panel, graphics, new Point(10, 10), 24);
-                for (int i = 0; i < tabs.Length; i++) CopyPreview(tabs[i], graphics, new Point(panel.Width + 19, 32 + i * 47), 12);
+                CopyPreview(panel, graphics, new Point(Visual.Px(10), Visual.Px(10)), Visual.Px(24));
+                for (int i = 0; i < tabs.Length; i++) CopyPreview(tabs[i], graphics, new Point(panel.Width + Visual.Px(19), Visual.Px(32 + i * 47)), Visual.Px(12));
                 preview.Save(output);
             }
         }
@@ -487,6 +503,7 @@ namespace ResearchWorkbench
             bool test = args.Length == 3;
             try
             {
+                Visual.Initialize(test ? Environment.GetEnvironmentVariable("WORKBENCH_TODO_TEST_DPI") : null);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (var service = new TodoService())
