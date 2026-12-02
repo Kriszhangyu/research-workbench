@@ -1,15 +1,15 @@
 import {
   ACTIVITY, STATUS, RATINGS, QUADRANTS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
-  findTask, saveTask, removeTask, setTaskCompleted, setProjectDeleted, reorderProjects, reorderThemes,
-} from './model.js?v=1.2.2';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.2';
+  findTask, saveTask, removeTask, setTaskCompleted, setTaskProgress, setProjectDeleted, reorderProjects, reorderThemes,
+} from './model.js?v=1.2.2-r2';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.2-r2';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.2.2';
+} from './views.js?v=1.2.2-r2';
 
-import { renderTodo } from './todo.js?v=1.2.2';
+import { renderTodo } from './todo.js?v=1.2.2-r2';
 
 
 const STORAGE = 'daily-phd-research-workbench.v1';
@@ -358,22 +358,19 @@ async function restoreProject(id) {
   notify('档案已恢复到原来的栏目');
 }
 
-function taskForm(existing, quadrant = 'neither', planned = '') {
-  const taskProgress = existing?.progress;
+function taskForm(existing, quadrant = 'neither') {
   const fields = text('任务标题', 'title', existing?.title, 'required maxlength="120"')
     + select('象限', 'quadrant', Object.entries(QUADRANTS).map(([key, group]) => [key, group.label]), existing?.quadrant ?? quadrant)
     + `<label class="field">优先级星级<select name="priority">${[5,4,3,2,1].map(n => `<option value="${n}" ${(existing?.priority ?? 3) === n ? 'selected' : ''}>${'★'.repeat(n)}${'☆'.repeat(5-n)}（${n}星）</option>`).join('')}</select></label>`
-    + dateField('计划日期（可选）', 'planned', existing?.planned ?? planned, false)
     + `<label class="field">开始时间（可选）<input type="datetime-local" name="startAt" value="${esc(existing?.startAt ?? '')}"></label>`
     + `<label class="field">结束时间（可选）<input type="datetime-local" name="endAt" value="${esc(existing?.endAt ?? '')}"></label>`
-    + `<label class="field">长期任务进度（可选）<input type="number" name="progress" min="0" max="100" step="1" value="${taskProgress == null ? '' : taskProgress}" placeholder="留空表示不跟踪"></label>`
     + area('备注（可选）', 'note', existing?.note)
     + (existing ? `<div>${button('删除任务', 'delete-task', `data-task="${esc(existing.id)}"`, 'danger')}</div>` : '');
-  form(existing ? '编辑任务' : '新建任务', fields, existing ? '保存' : '新建任务', async (value, values) => {
-    const fields = Object.fromEntries(['title', 'quadrant', 'planned', 'note', 'priority', 'startAt', 'endAt', 'progress'].map(key => [key, value(key)]));
+  form(existing ? '编辑任务' : '新建任务', fields, existing ? '确认保存' : '确认新建', async value => {
+    const fields = Object.fromEntries(['title', 'quadrant', 'note', 'priority', 'startAt', 'endAt'].map(key => [key, value(key)]));
     await changeData(next => saveTask(next, existing?.id, fields));
     return () => { render(); notify(existing ? '任务已更新' : '任务已添加'); };
-  }, '星级用于象限内排序。长期任务可填写起止时间，并用进度百分比跟踪。');
+  });
 }
 
 function deleteTaskForm(task) {
@@ -403,13 +400,31 @@ async function writeProgress(project, percent) {
   };
 }
 
-async function confirmProgress(project, percent) {
-  if (project.kind === 'active' && percent === 100) {
-    form('确认研究已完成', '', '确认完成', () => writeProgress(project, 100),
-      `「${esc(project.title)}」将移入初步完结，并开启投稿记录。原档案与每日卡片会一并保留。`);
-  } else {
-    (await writeProgress(project, percent))();
+function previewProgress(editor, input) {
+  const value = input.valueAsNumber;
+  const valid = Number.isInteger(value) && value >= 0 && value <= 100;
+  const percent = valid ? value : Number(editor.dataset.saved);
+  const confirm = editor.querySelector('[data-action="confirm-progress"]');
+  confirm.disabled = !valid || percent === Number(editor.dataset.saved);
+  editor.querySelector('[data-progress-warning]').hidden = !(valid && percent === 100 && confirm.dataset.archiveAtFull);
+  for (const segment of editor.querySelectorAll('.segment')) {
+    const step = Number(segment.dataset.percent);
+    segment.style.setProperty('--fill', `${Math.max(0, Math.min(100, (percent - step + 10) * 10))}%`);
+    segment.setAttribute('aria-pressed', String(percent === step));
   }
+}
+
+function focusProgressControl(control, action) {
+  const marker = control.dataset.task ? 'task' : 'project';
+  const row = control.closest('.todo-row');
+  const rows = row ? [...main.querySelectorAll('.todo-row')] : [];
+  const index = rows.indexOf(row);
+  const key = control.dataset[marker];
+  return () => {
+    const selector = `[data-action="${action}"][data-${marker}="${CSS.escape(key)}"]`;
+    const scope = index < 0 ? main : main.querySelectorAll('.todo-row')[index];
+    (scope?.querySelector(selector) ?? main.querySelector(selector))?.focus({ preventScroll: true });
+  };
 }
 
 function noteForm(project, date) {
@@ -835,14 +850,35 @@ document.addEventListener('click', async event => {
       case 'restore-project': await restoreProject(args.deletedId); break;
       case 'edit-project': projectForm(project.kind, project); break;
       case 'edit-note': noteForm(project, args.date); break;
-      case 'set-progress': await confirmProgress(project, Number(args.percent)); break;
-      case 'custom-progress':
-        form('更新百分比', number('百分比（0–100）', 'value', project.progress, 100), '保存', value => {
-          const percent = Number(value('value'));
-          return project.kind === 'active' && percent === 100
-            ? () => confirmProgress(project, percent) : writeProgress(project, percent);
+      case 'toggle-progress': {
+        const focus = focusProgressControl(control, 'toggle-progress');
+        await changeData(next => {
+          const item = project ? findProject(next, project.id) : findTask(next, args.task);
+          item.showProgress = !(item.showProgress ?? (project ? true : item.progress != null));
         });
+        render();
+        focus();
         break;
+      }
+      case 'stage-progress': {
+        const editor = control.closest('[data-progress-editor]');
+        const input = editor.querySelector('[data-progress-value]');
+        input.value = args.percent;
+        previewProgress(editor, input);
+        break;
+      }
+      case 'confirm-progress': {
+        const input = control.closest('[data-progress-editor]').querySelector('[data-progress-value]');
+        const focus = focusProgressControl(control, 'toggle-progress');
+        if (project) (await writeProgress(project, input.valueAsNumber))();
+        else {
+          await changeData(next => setTaskProgress(findTask(next, args.task), input.valueAsNumber));
+          render();
+          notify('任务进度已更新');
+        }
+        focus();
+        break;
+      }
       case 'promote': ideaToActive(project); break;
       case 'folder':
         ui.folder = args.folder;
@@ -856,7 +892,7 @@ document.addEventListener('click', async event => {
       case 'round': roundForm(project, args.round); break;
       case 'todo-tab': ui.todoTab = args.view; render({ animate: true }); break;
       case 'todo-view': ui.todoView = args.view; render({ animate: true }); break;
-      case 'new-task': taskForm(null, args.quadrant, args.date); break;
+      case 'new-task': taskForm(null, args.quadrant); break;
       case 'edit-task': taskForm(findTask(data, args.task)); break;
       case 'delete-task': deleteTaskForm(findTask(data, args.task)); break;
       case 'toggle-task': {
@@ -947,6 +983,10 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', event => {
   if (event.target.matches('input[type="date"][data-context]')) pickDate(event.target.value, event.target.dataset.context);
+});
+main.addEventListener('input', event => {
+  const input = event.target;
+  if (input.matches('[data-progress-value]')) previewProgress(input.closest('[data-progress-editor]'), input);
 });
 window.addEventListener('hashchange', () => {
   const page = currentPage();

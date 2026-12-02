@@ -1,7 +1,7 @@
 import {
   ACTIVITY, STATUS, RATINGS, today, shiftDay, calendarDays, canSubmit, currentSubmission,
   folderOf, byProject, entriesForDay, monthEntries, secondsOf, formatDuration, ratingTotals,
-} from './model.js?v=1.2.2';
+} from './model.js?v=1.2.2-r2';
 
 export const NAV = {
   active: ['在研项目', '▱'], idea: ['IDEA 想法', '♧'], completed: ['完结项目', ''],
@@ -55,19 +55,28 @@ function listPanel(projects, selected, caption, secondary) {
       <span>${esc(secondary(project))}</span></button></li>`).join('')}</ul></aside>`;
 }
 
-function progress(project) {
-  const label = project.kind === 'idea' ? '想法成熟度' : '研究进度';
-  const attrs = asProject(project);
+export function progressControls(record, label, attrs, visible) {
+  const value = record.progress ?? 0;
+  const toggle = link('显示进度条', 'toggle-progress', `${attrs} role="switch" aria-checked="${visible}"`, 'progress-switch');
+  if (!visible) return `<div class="progress-controls">${toggle}</div>`;
   const blocks = Array.from({ length: 10 }, (_, index) => {
     const percent = (index + 1) * 10;
-    const fill = Math.max(0, Math.min(100, (project.progress - index * 10) * 10));
-    return `<button type="button" class="segment" data-action="set-progress" ${attrs} data-percent="${percent}"
-      title="设为 ${percent}%" aria-label="设置${label}为 ${percent}%" style="--fill:${fill}%"></button>`;
+    const fill = Math.max(0, Math.min(100, (value - index * 10) * 10));
+    return `<button type="button" class="segment" data-action="stage-progress" data-percent="${percent}"
+      title="${percent}%" aria-label="${label} ${percent}%" aria-pressed="${value === percent}" style="--fill:${fill}%"></button>`;
   }).join('');
-  return `<section class="progress"><div class="progress-caption"><span>${label}</span>
-    <button class="progress-number" type="button" data-action="custom-progress" ${attrs}
-      title="输入百分比" aria-label="输入百分比，当前 ${project.progress}%">${project.progress}%</button></div>
-    <div class="segments" role="group" aria-label="${label}分段选择">${blocks}</div></section>`;
+  return `<div class="progress-controls" data-progress-editor data-saved="${value}"><div class="progress-caption"><span>${label}</span>${toggle}</div>
+    <div class="segments" role="group" aria-label="${label}分段选择">${blocks}</div>
+    <div class="progress-actions"><label class="progress-value"><input class="progress-number" data-progress-value type="number" min="0" max="100" step="1" value="${value}" aria-label="${label}百分比">%</label>
+      ${link('清除', 'stage-progress', 'data-percent="0"')}
+      ${button('确认', 'confirm-progress', `${attrs} disabled`, 'progress-confirm')}
+    </div><p class="progress-warning" data-progress-warning role="status" hidden>确认 100% 后将移入初步完结。</p></div>`;
+}
+
+function progress(project) {
+  const label = project.kind === 'idea' ? '想法成熟度' : '研究进度';
+  const attrs = asProject(project) + (project.kind === 'active' ? ' data-archive-at-full="true"' : '');
+  return `<section class="progress">${progressControls(project, label, attrs, project.showProgress ?? true)}</section>`;
 }
 
 export function noteLabels(kind) {

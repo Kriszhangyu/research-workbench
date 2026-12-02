@@ -1,4 +1,4 @@
-import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.2.2';
+import { DEFAULT_APPEARANCE, isAppearance } from './appearance.js?v=1.2.2-r2';
 
 export const APP_VERSION = '1.2.2';
 export const STATUS = { submitted: '已投稿', review: '外审', rejected: '拒稿', accepted: '接受' };
@@ -25,6 +25,10 @@ export function workspace() {
 
 export function today(now = Date.now()) {
   return new Date(now + beijingOffset).toISOString().slice(0, 10);
+}
+
+export function currentMinute(now = Date.now()) {
+  return new Date(now + beijingOffset).toISOString().slice(0, 16);
 }
 
 export function shiftDay(date, days) {
@@ -68,25 +72,32 @@ export function findTask(data, id) {
   return task;
 }
 
+function optionalDateTime(value) {
+  return value === '' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+    && isDate(value.slice(0, 10)));
+}
+
 export function saveTask(data, taskId, fields) {
-  const { quadrant, planned } = fields;
+  const { quadrant } = fields;
   const title = fields.title.trim();
   const priority = Number(fields.priority ?? 3);
   const startAt = fields.startAt || '';
   const endAt = fields.endAt || '';
-  const progress = fields.progress === '' || fields.progress == null ? null : Number(fields.progress);
-  const validDateTime = value => !value || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
-    && Number.isFinite(Date.parse(value));
-  if (!title || title.length > 120 || !Object.hasOwn(QUADRANTS, quadrant) || (planned && !isDate(planned))
-    || !Number.isInteger(priority) || priority < 1 || priority > 5
-    || !validDateTime(startAt) || !validDateTime(endAt)
-    || (startAt && endAt && startAt > endAt)
-    || (progress !== null && (!Number.isInteger(progress) || progress < 0 || progress > 100 || !startAt || !endAt))) {
-    throw new Error('请检查标题、象限、星级、任务时间与进度。');
-  }
-  const changes = { title, quadrant, planned, note: fields.note.trim(), priority, startAt, endAt, progress };
-  if (taskId) Object.assign(findTask(data, taskId), changes);
-  else data.tasks.push({ id: id(), completed: '', ...changes });
+  if (!title || title.length > 120 || !Object.hasOwn(QUADRANTS, quadrant)
+    || !Number.isInteger(priority) || priority < 1 || priority > 5) throw new Error('请检查标题、象限与星级。');
+  if (!optionalDateTime(startAt) || !optionalDateTime(endAt)) throw new Error('请选择有效的日期和时间。');
+  if (startAt && endAt && startAt > endAt) throw new Error('结束时间不能早于开始时间。');
+  const changes = { title, quadrant, note: fields.note.trim(), priority, startAt, endAt };
+  if (taskId) {
+    const task = findTask(data, taskId);
+    Object.assign(task, changes);
+    if (startAt || endAt) delete task.planned;
+  } else data.tasks.push({ id: id(), completed: '', progress: 0, showProgress: false, ...changes });
+}
+
+export function setTaskProgress(task, value) {
+  if (!Number.isInteger(value) || value < 0 || value > 100) throw new Error('进度应为 0 至 100 的整数。');
+  task.progress = value;
 }
 
 export function reorderProjects(data, kind, themeId, orderedIds) {
@@ -128,22 +139,29 @@ function periodBounds(period) {
   return [period, period];
 }
 
+export function taskOverlaps(task, from, to = from) {
+  const start = task.startAt?.slice(0, 10);
+  const end = task.endAt?.slice(0, 10);
+  const first = start || end || task.planned;
+  const last = end || first;
+  return Boolean(first && first <= to && last >= from);
+}
+
+export function taskIsOverdue(task, cutoff) {
+  if (task.completed) return false;
+  if (task.endAt) return task.endAt.slice(0, cutoff.length) < cutoff;
+  return !task.startAt && Boolean(task.planned && task.planned < cutoff.slice(0, 10));
+}
+
 export function taskTotals(tasks, period) {
   const [from, to] = periodBounds(period);
-  const matches = date => date && date >= from && date <= to;
-  const overlaps = task => {
-    const start = (task.startAt || '').slice(0, 10);
-    const end = (task.endAt || '').slice(0, 10);
-    if (!start && !end) return matches(task.planned);
-    return (!end || end >= from) && (!start || start <= to);
-  };
   const totals = { planned: 0, doneFromPlan: 0, completed: 0 };
   for (const task of tasks) {
-    if (overlaps(task)) {
+    if (taskOverlaps(task, from, to)) {
       totals.planned += 1;
       if (task.completed) totals.doneFromPlan += 1;
     }
-    if (matches(task.completed)) totals.completed += 1;
+    if (task.completed && task.completed >= from && task.completed <= to) totals.completed += 1;
   }
   return totals;
 }
@@ -321,7 +339,6 @@ export function parseBackup(raw) {
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const strings = (...values) => values.every(value => typeof value === 'string');
   const optionalDate = value => value === '' || isDate(value);
-  const optionalDateTime = value => value === '' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && isDate(value.slice(0, 10)));
   const percent = value => Number.isInteger(value) && value >= 0 && value <= 100;
   const unique = items => new Set(items.map(item => item.id)).size === items.length;
   const validRound = round => object(round) && strings(round.id, round.comments)
@@ -334,6 +351,7 @@ export function parseBackup(raw) {
     && Array.isArray(item.rounds) && item.rounds.every(validRound) && unique(item.rounds);
   const validProject = project => object(project) && strings(project.id, project.title, project.summary)
     && ['active', 'idea'].includes(project.kind) && percent(project.progress)
+    && (project.showProgress === undefined || typeof project.showProgress === 'boolean')
     && (project.themeId === undefined || typeof project.themeId === 'string')
     && isDate(project.created) && isDate(project.updated)
     && (project.deleted == null || isDate(project.deleted))
@@ -362,11 +380,12 @@ export function parseBackup(raw) {
   const tasks = data.tasks === undefined ? [] : data.tasks;
   const validTask = task => object(task) && strings(task.id, task.title, task.note)
     && task.title.trim().length > 0 && task.title.length <= 120
-    && Object.hasOwn(QUADRANTS, task.quadrant) && optionalDate(task.planned) && optionalDate(task.completed)
+    && Object.hasOwn(QUADRANTS, task.quadrant) && optionalDate(task.planned ?? '') && optionalDate(task.completed)
     && (task.priority === undefined || (Number.isInteger(task.priority) && task.priority >= 1 && task.priority <= 5))
     && optionalDateTime(task.startAt ?? '') && optionalDateTime(task.endAt ?? '')
     && (!(task.startAt && task.endAt) || task.startAt <= task.endAt)
-    && (task.progress === undefined || task.progress === null || (percent(task.progress) && task.startAt && task.endAt));
+    && (task.progress == null || percent(task.progress))
+    && (task.showProgress === undefined || typeof task.showProgress === 'boolean');
   if (!Array.isArray(tasks) || !tasks.every(validTask) || !unique(tasks)) {
     throw new Error('备份中的 Todo 任务无效。');
   }

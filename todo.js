@@ -1,5 +1,5 @@
-import { QUADRANTS, calendarDays, taskTotals, today } from './model.js?v=1.2.2';
-import { button, dateToolbar, esc, header, link, localDate } from './views.js?v=1.2.2';
+import { QUADRANTS, calendarDays, currentMinute, taskIsOverdue, taskOverlaps, taskTotals, today } from './model.js?v=1.2.2-r2';
+import { button, dateToolbar, esc, header, link, localDate, progressControls } from './views.js?v=1.2.2-r2';
 
 export const TODO_VIEWS = { day: '日视图', month: '月视图', year: '年视图' };
 
@@ -18,7 +18,7 @@ function dateTimeLabel(value) {
 
 function taskRow(task, referenceDate) {
   const done = Boolean(task.completed);
-  const late = !done && (task.endAt ? task.endAt.slice(0, 10) < referenceDate : task.planned && task.planned < referenceDate);
+  const late = taskIsOverdue(task, referenceDate);
   const attrs = `data-task="${esc(task.id)}"`;
   const priority = task.priority ?? 3;
   const range = task.startAt || task.endAt;
@@ -28,12 +28,12 @@ function taskRow(task, referenceDate) {
     <div class="todo-row-body"><div class="todo-title-line"><strong class="todo-task-title">${esc(task.title)}</strong>
       <span class="todo-stars" aria-label="${priority} 星优先级">${'★'.repeat(priority)}${'☆'.repeat(5-priority)}</span></div>
       ${task.note ? `<p class="todo-note">${esc(task.note)}</p>` : ''}
-      ${task.planned || done || range ? `<div class="todo-task-dates">
-        ${task.planned ? `<span>计划 ${localDate(task.planned)}</span>` : ''}
-        ${range ? `<span>${task.startAt ? dateTimeLabel(task.startAt) : '未设开始'} 至 ${task.endAt ? dateTimeLabel(task.endAt) : '未设结束'}</span>` : ''}
+      ${done || range || late ? `<div class="todo-task-dates">
+        ${task.startAt ? `<span>开始 ${dateTimeLabel(task.startAt)}</span>` : ''}
+        ${task.endAt ? `<span>结束 ${dateTimeLabel(task.endAt)}</span>` : ''}
         ${done ? `<span>完成 ${localDate(task.completed)}</span>` : ''}
         ${late ? '<span class="todo-overdue">逾期</span>' : ''}</div>` : ''}
-      ${task.progress !== null && task.progress !== undefined ? `<div class="todo-progress"><div class="todo-progress-line"><span>进度</span><strong>${task.progress}%</strong></div><div class="todo-progress-track"><span style="width:${task.progress}%"></span></div></div>` : ''}
+      ${progressControls(task, '任务进度', attrs, task.showProgress ?? (task.progress != null))}
     </div>
     ${link('编辑', 'edit-task', `${attrs} aria-label="编辑 ${esc(task.title)}"`)}
   </li>`;
@@ -45,19 +45,20 @@ function taskList(tasks, message, referenceDate) {
     : `<p class="hint todo-empty">${message}</p>`;
 }
 
-function plannedFirst(left, right) {
+function priorityFirst(left, right) {
   const rank = (right.priority ?? 3) - (left.priority ?? 3);
   if (rank) return rank;
-  if (!left.planned) return Number(Boolean(right.planned));
-  if (!right.planned) return -1;
-  return left.planned.localeCompare(right.planned);
+  const deadline = task => task.endAt || (!task.startAt && task.planned) || '';
+  const first = deadline(left), second = deadline(right);
+  if (!first || !second) return Number(Boolean(second)) - Number(Boolean(first));
+  return first.localeCompare(second);
 }
 
 function board(tasks, ui) {
-  const referenceDate = today();
+  const referenceDate = currentMinute();
   return `<div class="todo-board">${Object.entries(QUADRANTS).map(([key, group]) => {
     const inQuadrant = tasks.filter(task => task.quadrant === key);
-    const pending = inQuadrant.filter(task => !task.completed).sort(plannedFirst);
+    const pending = inQuadrant.filter(task => !task.completed).sort(priorityFirst);
     const done = inQuadrant.filter(task => task.completed)
       .sort((left, right) => (right.priority ?? 3) - (left.priority ?? 3) || right.completed.localeCompare(left.completed));
     const open = ui.todoCompleted.has(key);
@@ -92,10 +93,10 @@ function periodStats(tasks, period) {
 }
 
 function dayDetails(tasks, date, compact = false) {
-  const planned = tasks.filter(task => task.planned === date || ((task.startAt || task.endAt)
-    && (!task.startAt || task.startAt.slice(0, 10) <= date) && (!task.endAt || task.endAt.slice(0, 10) >= date)));
+  const cutoff = date === today() ? currentMinute() : date + 'T23:59';
+  const planned = tasks.filter(task => taskOverlaps(task, date)).sort(priorityFirst);
   const completed = tasks.filter(task => task.completed === date);
-  const overdue = tasks.filter(task => !task.completed && (task.endAt ? task.endAt.slice(0, 10) < date : task.planned && task.planned < date)).sort(plannedFirst);
+  const overdue = tasks.filter(task => taskIsOverdue(task, cutoff)).sort(priorityFirst);
   const sections = [
     ['当天计划', planned, '这一天没有安排任务。'],
     ['当天实际完成', completed, '这一天没有完成记录。'],
@@ -104,7 +105,7 @@ function dayDetails(tasks, date, compact = false) {
   return `<div class="stack todo-day-details">${sections.slice(0, compact ? 2 : 3).map(
     ([label, items, message]) => `<section class="panel"><div class="section-head">
       <h3>${label}</h3><span class="metadata">${items.length} 项</span></div>
-      ${taskList(items, message, date)}</section>`,
+      ${taskList(items, message, cutoff)}</section>`,
   ).join('')}</div>`;
 }
 
@@ -175,8 +176,7 @@ function overview(tasks, ui) {
 
 export function renderTodo(data, ui) {
   const inTasks = ui.todoTab === 'tasks';
-  const attrs = inTasks ? '' : `data-date="${ui.todoDate}"`;
-  return header('Todo', '安排待办事项，查看任务完成情况。', button('新建任务', 'new-task', attrs, 'primary'))
+  return header('Todo', '安排待办事项，查看任务完成情况。', button('新建任务', 'new-task', '', 'primary'))
     + `<div class="todo-toolbar">${viewSwitch({ tasks: '任务', overview: '视图总览' },
       ui.todoTab, 'todo-tab', 'Todo 页面')}</div>`
     + (inTasks ? board(data.tasks, ui) : overview(data.tasks, ui));
