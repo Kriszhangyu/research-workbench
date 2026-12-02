@@ -2,14 +2,14 @@ import {
   ACTIVITY, STATUS, RATINGS, QUADRANTS, APP_VERSION, workspace, today, shiftMonth, isDate, makeProject, currentSubmission, folderOf,
   setProgress, promoteIdea, saveNote, setRating, addSubmission, setStatus, saveRound, addTime, stopTimer, parseBackup,
   findTask, saveTask, removeTask, setTaskCompleted, setTaskProgress, setProjectDeleted, reorderProjects, reorderThemes,
-} from './model.js?v=1.2.2-r2';
-import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.2.2-r2';
+} from './model.js?v=1.3.0';
+import { THEMES, paintAppearance, prepareWallpaper } from './appearance.js?v=1.3.0';
 import {
   NAV, FOLDERS, button, esc, nav, previousNext, noteLabels, roundLabel, timerType,
   renderActive, renderIdeas, renderCompleted, renderReview,
-} from './views.js?v=1.2.2-r2';
+} from './views.js?v=1.3.0';
 
-import { renderTodo } from './todo.js?v=1.2.2-r2';
+import { renderTodo } from './todo.js?v=1.3.0';
 
 
 const STORAGE = 'daily-phd-research-workbench.v1';

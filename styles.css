@@ -403,3 +403,5 @@ textarea { min-height: 76px; resize: vertical; }
   :root.sidebar-hidden { --sidebar-width: 0px; }
   :root.sidebar-hidden .sidebar { width: auto; padding: 5px 7px max(5px, env(safe-area-inset-bottom)); }
 }
+
+@media (prefers-reduced-motion: reduce) { .progress-controls *, .progress-controls *::before { transition: none !important; } }

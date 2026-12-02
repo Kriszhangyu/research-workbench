@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>科研工作台桌面 Todo 配对</title>
+<style>
+  body{margin:48px auto;padding:0 24px;max-width:440px;font:15px system-ui;color:#202633;background:#f7f8fa}h1{font-size:21px}form{display:grid;gap:12px}input,button{font:inherit;padding:10px;border:1px solid #aeb8c6;border-radius:6px}button{background:#f0f4fc;color:#1c3b75;justify-self:start}p{min-height:1.5em}
+</style>
+<h1>桌面 Todo 配对</h1>
+<form>
+  <label for="token">托盘菜单中的本机配对码</label>
+  <input id="token" type="password" required pattern="[0-9a-f]{64}" autocomplete="off">
+  <button>连接</button>
+</form>
+<p id="status" role="status"></p>
+<script src="options.js"></script>
+</html>

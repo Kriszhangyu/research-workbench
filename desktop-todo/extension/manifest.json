@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "科研工作台桌面 Todo",
+  "version": "1.0.0",
+  "description": "将原科研工作台的 Todo 同步到本机 Windows 边栏。",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "桌面 Todo 配对" },
+  "options_page": "options.html",
+  "content_scripts": [{ "matches": ["https://kriszhangyu.github.io/research-workbench/*"], "js": ["content.js"], "run_at": "document_idle" }]
+}
