@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -32,7 +32,7 @@ namespace ResearchWorkbench
         private string rawState;
         private int selected = -1, candidate = -1, suppress = -1, dialogDepth;
         private long enteredAt, leftAt, nextNotice, animationStarted;
-        private bool pinned, openedByClick, dragging, unavailable, polling, applying;
+        private bool openedByClick, dragging, unavailable, polling, applying;
         private Point from, target;
         private double fromOpacity, targetOpacity;
         private int animationDuration, animationFrames, dockEdge;
@@ -81,10 +81,7 @@ namespace ResearchWorkbench
                 e.SuppressKeyPress = true;
                 await ShowTask(SelectedTask);
             };
-            panel.Pin.Click += (sender, e) => { pinned = !pinned; panel.SetPin(pinned); };
             panel.AddTask.Click += async (sender, e) => await AddTask();
-            panel.Complete.Click += async (sender, e) => { var task = SelectedTask; if (task != null) await Apply("/queue", new { kind = "complete", task = task.id }); };
-            panel.Progress.Click += async (sender, e) => await SetProgress();
             panel.Remind.Click += async (sender, e) => { var task = SelectedTask; if (task != null) await Apply("/queue", new { kind = "remind", task = task.id, value = !task.remind }); };
             poll.Tick += async (sender, e) => await Poll();
             intent.Tick += (sender, e) => UpdateIntent();
@@ -151,7 +148,7 @@ namespace ResearchWorkbench
                 }
             }
             UpdateTabs();
-            if (selected >= 0) panel.UpdateContent(snapshot, selected, pinned, unavailable);
+            if (selected >= 0) panel.UpdateContent(snapshot, selected, unavailable);
         }
 
         private void UpdateIntent()
@@ -162,7 +159,7 @@ namespace ResearchWorkbench
             long now = time.ElapsedMilliseconds;
             if (suppress >= 0 && hit != suppress) suppress = -1;
             if (hit != candidate) { candidate = hit; enteredAt = now; }
-            if (hit >= 0 && hit != suppress && hit != selected && !pinned && now - enteredAt >= 175)
+            if (hit >= 0 && hit != suppress && hit != selected && now - enteredAt >= 175)
             {
                 Open(hit, false);
                 return;
@@ -173,7 +170,7 @@ namespace ResearchWorkbench
                 return;
             }
             bool overDock = hit >= 0 || Rectangle.Inflate(panel.Bounds, 12, 7).Contains(mouse);
-            if (overDock || pinned || (openedByClick && panel.ContainsFocus)) { leftAt = 0; return; }
+            if (overDock || (openedByClick && panel.ContainsFocus)) { leftAt = 0; return; }
             if (leftAt == 0) leftAt = now;
             else if (now - leftAt > 310) Close();
         }
@@ -196,7 +193,7 @@ namespace ResearchWorkbench
             leftAt = 0;
             bool showing = panel.Visible;
             double startOpacity = showing ? panel.Opacity : .16;
-            panel.UpdateContent(snapshot, index, pinned, unavailable);
+            panel.UpdateContent(snapshot, index, unavailable);
             Point end = PanelPosition(index);
             SetDockEdge(index);
             if (!showing || moveAcross || Math.Abs(end.X - panel.Left) > 32)
@@ -219,7 +216,7 @@ namespace ResearchWorkbench
             suppress = suppressTab;
             int index = selected;
             selected = -1;
-            pinned = openedByClick = false;
+            openedByClick = false;
             var pos = PanelPosition(index);
             Animate(new Point(pos.X + (dockOnLeft ? -Visual.Px(29) : Visual.Px(29)), panel.Top), panel.Opacity, 0, 175);
             UpdateTabs();
@@ -323,11 +320,18 @@ namespace ResearchWorkbench
             dialogDepth++;
             try
             {
+                DialogResult action;
                 using (var detail = new TaskDetail(task, selected, snapshot.linked && !unavailable))
                 {
                     detail.Icon = todoIcon;
-                    if (detail.ShowDialog(panel) != DialogResult.Retry) return;
+                    action = detail.ShowDialog(panel);
                 }
+                if (action == DialogResult.Yes)
+                {
+                    await Apply("/queue", new { kind = "complete", task = task.id });
+                    return;
+                }
+                if (action != DialogResult.Retry) return;
                 using (var editor = new TaskEditor(task))
                 {
                     editor.Icon = todoIcon;
@@ -347,25 +351,16 @@ namespace ResearchWorkbench
 
         private async Task AddTask()
         {
-            int quadrant = selected;
-            if (quadrant < 0) return;
-            using (var dialog = new ValueDialog("新增待办", "确定", false, 0))
+            int index = selected;
+            if (index < 0) return;
+            var draft = new TodoTask { title = "", note = "", quadrant = Visual.Keys[index], priority = 3, startAt = "", endAt = "", progress = 0, showProgress = false, remind = true };
+            using (var editor = new TaskEditor(draft, true))
             {
-                if (ShowDialog(dialog) == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.TextEntry))
-                    await Apply("/queue", new { kind = "add", fields = new { title = dialog.TextEntry.Trim(), quadrant = Visual.Keys[quadrant] } });
+                editor.Icon = todoIcon;
+                if (ShowDialog(editor) == DialogResult.OK)
+                    await Apply("/queue", new { kind = "add", fields = editor.Changes });
             }
         }
-
-        private async Task SetProgress()
-        {
-            var task = SelectedTask;
-            if (task == null) return;
-            using (var dialog = new ValueDialog("更新进度（%）", "确定", true, task.progress))
-            {
-                if (ShowDialog(dialog) == DialogResult.OK) await Apply("/queue", new { kind = "progress", task = task.id, value = dialog.Number });
-            }
-        }
-
         private async Task OpacityDialog()
         {
             using (var dialog = new ValueDialog("标签不透明度（%）", "保存", true, snapshot.preferences.opacity, true))

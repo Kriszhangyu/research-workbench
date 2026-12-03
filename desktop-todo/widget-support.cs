@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -184,8 +184,8 @@ namespace ResearchWorkbench
 
         private static DockSpot[] DefaultSpots()
         {
-            return new[] { new DockSpot { fraction = .39 }, new DockSpot { fraction = .46 },
-                new DockSpot { fraction = .53 }, new DockSpot { fraction = .60 } };
+            return new[] { new DockSpot { fraction = .36 }, new DockSpot { fraction = .45 },
+                new DockSpot { fraction = .54 }, new DockSpot { fraction = .63 } };
         }
 
         internal void Remember(int index, bool left, int top, Rectangle area, Size size)

@@ -61,9 +61,18 @@ try {
   const browserSpace = Buffer.from(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(origin + '/' + key))).toString('hex');
   await request('/sync', { space: browserSpace, signedIn, tasks: [task] });
   const edit = await request('/queue', { kind: 'edit', task: task.id, fields: { title: 'Edited on desktop', quadrant: 'important', progress: 45, showProgress: false } });
+  const added = await request('/queue', { kind: 'add', fields: { title: 'Added on desktop', note: '时间与提醒也应同步', quadrant: 'urgent', priority: 5,
+    startAt: '2026-12-03T09:00', endAt: '2026-12-03T10:00', progress: 35, showProgress: true, remind: false } });
+  const queuedTask = (await request('/state')).tasks.find(item => item.id === added.id);
+  assert.deepEqual({ title: queuedTask.title, note: queuedTask.note, quadrant: queuedTask.quadrant, priority: queuedTask.priority,
+    startAt: queuedTask.startAt, endAt: queuedTask.endAt, progress: queuedTask.progress, showProgress: queuedTask.showProgress, remind: queuedTask.remind },
+    { title: 'Added on desktop', note: '时间与提醒也应同步', quadrant: 'urgent', priority: 5,
+      startAt: '2026-12-03T09:00', endAt: '2026-12-03T10:00', progress: 35, showProgress: true, remind: false });
   assert.equal((await request('/state')).tasks[0].title, 'Edited on desktop');
-  assert.equal((await request('/sync', { space: browserSpace, signedIn, tasks: [task], ack: [edit.id] })).operations.length, 0);
-  assert.equal((await request('/state')).pending, 1);
+  const waitingAdd = await request('/sync', { space: browserSpace, signedIn, tasks: [task], ack: [edit.id] });
+  assert.equal(waitingAdd.operations.length, 1);
+  assert.equal(waitingAdd.operations[0].kind, 'add');
+  assert.equal((await request('/state')).pending, 2);
   const webpage = JSON.parse(local.get(key));
   webpage.tasks[0].note = 'Edited on website';
   local.set(key, JSON.stringify(webpage));
@@ -83,6 +92,13 @@ try {
   assert.equal(browserTask.progress, 45);
   assert.equal(browserTask.showProgress, false);
   assert.equal(browserTask.note, 'Edited on website');
+  const addedBrowserTask = JSON.parse(local.get(key)).tasks.find(item => item.title === 'Added on desktop');
+  assert.ok(addedBrowserTask);
+  assert.equal(addedBrowserTask.startAt, '2026-12-03T09:00');
+  assert.equal(addedBrowserTask.endAt, '2026-12-03T10:00');
+  assert.equal(addedBrowserTask.progress, 35);
+  assert.equal(addedBrowserTask.showProgress, true);
+  assert.equal(addedBrowserTask.remind, false);
   assert.equal((await request('/state')).tasks[0].note, browserTask.note);
   assert.equal(storageEvents, 1);
   assert.equal(JSON.parse(local.get(key)).projects[0].id, 'untouched');

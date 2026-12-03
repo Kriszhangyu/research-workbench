@@ -41,7 +41,7 @@ async function sync() {
         if (op.space !== space || before.has(op.id)) continue;
         const task = current.tasks.find(item => item.id === op.task);
         if (op.kind === 'add' && !current.tasks.some(item => item.id === op.id)) {
-          current.tasks.push({ ...op.fields, id: op.id, completed: '', progress: 0, showProgress: false }); changed = true;
+          current.tasks.push({ ...op.fields, id: op.id, completed: '' }); changed = true;
         } else if (task && op.kind === 'complete' && !task.completed) { task.completed = currentMinute(); changed = true; }
         else if (task && op.kind === 'progress' && !task.completed) { task.progress = op.value; changed = true; }
         else if (task && op.kind === 'remind' && !task.completed) { task.remind = op.value; changed = true; }

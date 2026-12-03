@@ -73,7 +73,15 @@ export function queueAction(state, body) {
   if (state.queue.length >= 100) throw new Error('请先打开工作台同步待处理操作。');
   const id = randomUUID();
   const entry = { id, space: state.snapshot.space };
-  if (body.kind === 'add') Object.assign(entry, { kind: 'add', fields: taskFields(body.fields) });
+  if (body.kind === 'add') {
+    const fields = body.fields ?? {};
+    const progress = Number.isInteger(fields.progress) && fields.progress >= 0 && fields.progress <= 100 ? fields.progress : 0;
+    if (fields.progress !== undefined && progress !== fields.progress) throw new Error('任务进度须为 0–100 的整数。');
+    if (fields.showProgress !== undefined && typeof fields.showProgress !== 'boolean') throw new Error('进度条显示选项无效。');
+    if (fields.remind !== undefined && typeof fields.remind !== 'boolean') throw new Error('提醒选项无效。');
+    Object.assign(entry, { kind: 'add', fields: { ...taskFields(fields), progress,
+      showProgress: fields.showProgress === true, remind: fields.remind !== false } });
+  }
   else {
     const task = visibleTasks(state).find(t => t.id === body.task);
     if (!task || task.completed || task.pendingComplete) throw new Error('此待办已完成或不存在。');
@@ -93,6 +101,10 @@ export const pendingDrafts = state => state.drafts.filter(item => item.space ===
 export function visibleTasks(state) {
   const tasks = (state.snapshot?.tasks ?? []).map(task => ({ ...task }));
   for (const operation of pendingActions(state)) {
+    if (operation.kind === 'add') {
+      if (!tasks.some(task => task.id === operation.id)) tasks.push({ ...operation.fields, id: operation.id, completed: '' });
+      continue;
+    }
     const task = tasks.find(t => t.id === operation.task);
     if (!task) continue;
     if (operation.kind === 'complete') task.pendingComplete = true;

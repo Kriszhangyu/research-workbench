@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -151,7 +151,7 @@ namespace ResearchWorkbench
         internal TodoList()
         {
             BorderStyle = BorderStyle.None; BackColor = Visual.Canvas;
-            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = Visual.Px(93); IntegralHeight = false;
+            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = Math.Min(255, Visual.Px(93)); IntegralHeight = false;
             AccessibleName = "四象限待办列表";
             AccessibleDescription = "点击任务或按 Enter 查看完整详情。";
         }
@@ -204,7 +204,7 @@ namespace ResearchWorkbench
     internal sealed class TodoPanel : Form
     {
         internal readonly TodoList List = new TodoList();
-        internal readonly Button AddTask, Complete, Progress, Remind, Pin, ClosePanel, OpenWeb;
+        internal readonly Button AddTask, Remind, ClosePanel, OpenWeb;
         private readonly Label caption, header, connection, empty;
         private readonly Font headingFont = Visual.Font(22, FontStyle.Bold);
         private readonly Font bodyFont = Visual.Font(12);
@@ -226,15 +226,12 @@ namespace ResearchWorkbench
             empty = LabelAt(Visual.Rect(22, 136, 348, 100), bodyFont, Visual.Muted);
             empty.TextAlign = ContentAlignment.MiddleCenter;
             List.Bounds = Visual.Rect(20, 84, 352, 250);
-            Pin = ButtonAt("固定", 286, 15, 50, 27);
             ClosePanel = ButtonAt("×", 342, 15, 30, 27);
             ClosePanel.AccessibleName = "收起清单";
-            AddTask = ButtonAt("＋ 新增", 20, 347, 85, 34);
-            Complete = ButtonAt("完成", 112, 347, 73, 34);
-            Progress = ButtonAt("进度", 192, 347, 73, 34);
-            Remind = ButtonAt("提醒", 272, 347, 100, 34);
+            AddTask = ButtonAt("＋ 新增任务", 20, 347, 137, 34);
+            Remind = ButtonAt("开启提醒", 166, 347, 206, 34);
             OpenWeb = ButtonAt("打开网页 ↗", 277, 392, 95, 25);
-            Controls.AddRange(new Control[] { caption, header, connection, List, empty, Pin, ClosePanel, AddTask, Complete, Progress, Remind, OpenWeb });
+            Controls.AddRange(new Control[] { caption, header, connection, List, empty, ClosePanel, AddTask, Remind, OpenWeb });
             List.SelectedIndexChanged += (sender, e) => UpdateActions();
         }
 
@@ -280,7 +277,7 @@ namespace ResearchWorkbench
             if (previous != null) previous.Dispose();
         }
 
-        internal void UpdateContent(Snapshot data, int selected, bool pinned, bool unavailable)
+        internal void UpdateContent(Snapshot data, int selected, bool unavailable)
         {
             var tasks = data.tasks.Where(task => task.quadrant == Visual.Keys[selected] && TodoDock.IsOpen(task))
                 .OrderByDescending(task => task.priority).ThenBy(task => string.IsNullOrEmpty(task.endAt) ? "9999" : task.endAt).ToArray();
@@ -301,19 +298,16 @@ namespace ResearchWorkbench
                 List.TopIndex = Math.Max(0, Math.Min(scroll, List.Items.Count - 1));
             }
             List.EndUpdate();
-            SetPin(pinned);
             available = data.linked && !unavailable;
             UpdateActions();
         }
-
-        internal void SetPin(bool pinned) { Pin.Text = pinned ? "已固定" : "固定"; }
 
         private void UpdateActions()
         {
             var task = List.SelectedItem as TodoTask;
             AddTask.Enabled = available;
-            Complete.Enabled = Progress.Enabled = Remind.Enabled = available && task != null;
-            Remind.Text = task == null ? "提醒" : task.remind ? "关闭提醒" : "开启提醒";
+            Remind.Enabled = available && task != null;
+            Remind.Text = task == null ? "开启提醒" : task.remind ? "关闭此任务提醒" : "开启此任务提醒";
         }
 
         protected override void Dispose(bool disposing)
@@ -322,7 +316,6 @@ namespace ResearchWorkbench
             base.Dispose(disposing);
         }
     }
-
     internal sealed class TaskDetail : Form
     {
         private readonly Font heading = Visual.Font(21, FontStyle.Bold);
@@ -340,8 +333,12 @@ namespace ResearchWorkbench
             BackColor = Visual.Canvas;
             AutoScaleMode = AutoScaleMode.None; ClientSize = Visual.Size(456, 408);
             Visual.Clip(this, 22);
-            var category = new Label { Bounds = Visual.Rect(21, 13, 340, 28), Font = caption, ForeColor = Visual.Accent[quadrant],
-                TextAlign = ContentAlignment.MiddleLeft, Text = "待办详情  ·  " + Visual.Labels[quadrant] };
+            var category = new Label { Bounds = Visual.Rect(21, 13, 254, 28), Font = caption, ForeColor = Visual.Accent[quadrant],
+                TextAlign = ContentAlignment.MiddleLeft, Text = "待办详情  ·  " + Visual.Labels[quadrant], AutoEllipsis = true };
+            var complete = new Button { Bounds = Visual.Rect(338, 13, 56, 28), Font = caption, FlatStyle = FlatStyle.Flat,
+                Text = "完成", AccessibleName = "标记任务完成", ForeColor = Visual.Blue, BackColor = Visual.White, DialogResult = DialogResult.Yes, Enabled = editable };
+            complete.FlatAppearance.BorderSize = 0;
+            Visual.Clip(complete, 9);
             var close = new Button { Bounds = Visual.Rect(401, 13, 32, 28), Font = body, FlatStyle = FlatStyle.Flat,
                 Text = "×", AccessibleName = "关闭详情", BackColor = Visual.White, DialogResult = DialogResult.Cancel };
             close.FlatAppearance.BorderSize = 0;
@@ -362,11 +359,11 @@ namespace ResearchWorkbench
                 Append(task.note, body, Visual.Ink);
             }
             card.Controls.Add(content);
-            var edit = new Button { Bounds = Visual.Rect(323, 13, 68, 28), Font = body, FlatStyle = FlatStyle.Flat,
+            var edit = new Button { Bounds = Visual.Rect(282, 13, 52, 28), Font = caption, FlatStyle = FlatStyle.Flat,
                 Text = "编辑", ForeColor = Visual.Blue, BackColor = Visual.White, DialogResult = DialogResult.Retry, Enabled = editable };
             edit.FlatAppearance.BorderSize = 0;
             Visual.Clip(edit, 9);
-            Controls.AddRange(new Control[] { category, close, card, edit });
+            Controls.AddRange(new Control[] { category, edit, complete, close, card });
             CancelButton = close;
             Shown += (sender, e) => content.Focus();
             content.MouseEnter += (sender, e) => content.Focus();

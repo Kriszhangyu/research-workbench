@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -10,22 +10,25 @@ namespace ResearchWorkbench
     {
         private const string Minute = "yyyy-MM-dd'T'HH:mm";
         private readonly TodoTask task;
+        private readonly bool creating;
         private readonly Font textFont = Visual.Font(14);
         private readonly Font captionFont = Visual.Font(12);
+        private readonly Font headingFont = Visual.Font(20, FontStyle.Bold);
         private readonly TextBox title, note;
         private readonly ComboBox quadrant;
         private readonly NumericUpDown priority, progress;
         private readonly DateTimePicker start, end;
         private readonly CheckBox showProgress, reminder;
+        private readonly Panel fields;
         private readonly Label error;
         internal Dictionary<string, object> Changes { get; private set; }
 
-        internal TaskEditor(TodoTask task)
+        internal TaskEditor(TodoTask task, bool creating = false)
         {
             this.task = task;
-            Text = "编辑待办";
+            this.creating = creating;
+            Text = creating ? "新增待办" : "编辑待办";
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = Visual.Size(478, 545);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = ShowInTaskbar = false;
             TopMost = true;
@@ -33,51 +36,77 @@ namespace ResearchWorkbench
             BackColor = Visual.Canvas;
             Font = textFont;
 
-            Caption("标题", 20, 14);
-            title = new TextBox { Bounds = Visual.Rect(20, 36, 438, 37), Text = task.title, MaxLength = 120, Multiline = true };
-            Caption("备注", 20, 76);
-            note = new TextBox { Bounds = Visual.Rect(20, 99, 438, 100), Text = task.note, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, MaxLength = 2000 };
-            Caption("象限", 20, 211);
-            quadrant = new ComboBox { Bounds = Visual.Rect(20, 235, 226, 34), DropDownStyle = ComboBoxStyle.DropDownList };
+            var area = Screen.PrimaryScreen.WorkingArea;
+            ClientSize = new Size(Math.Min(Visual.Px(560), area.Width - Visual.Px(36)), Math.Min(Visual.Px(720), area.Height - Visual.Px(36)));
+            var heading = new Label { Bounds = Visual.Rect(22, 16, 460, 30), Font = headingFont, ForeColor = Visual.Ink, Text = creating ? "安排一项新任务" : "编辑任务" };
+            var subtitle = new Label { Bounds = Visual.Rect(23, 48, 480, 20), Font = captionFont, ForeColor = Visual.Muted, Text = "设置象限、时间与进度，保存后同步到 Todo" };
+            fields = new Panel { Bounds = Visual.Rect(16, 76, 528, 560), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, AutoScroll = true, BackColor = Visual.Canvas };
+
+            int width = 496;
+            int half = (width - 12) / 2;
+            title = new TextBox { Text = task.title ?? "", MaxLength = 120, BorderStyle = BorderStyle.None, Font = textFont, ForeColor = Visual.Ink };
+            note = new TextBox { Text = task.note ?? "", Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, MaxLength = 2000, BorderStyle = BorderStyle.None, Font = textFont, ForeColor = Visual.Ink };
+            quadrant = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = textFont };
             quadrant.Items.AddRange(Visual.Labels);
             quadrant.SelectedIndex = Math.Max(0, Array.IndexOf(Visual.Keys, task.quadrant));
-            Caption("星级（1–5）", 264, 211);
-            priority = Number(264, 235, 194, 1, 5, task.priority);
-            Caption("开始时间（北京时间）", 20, 274);
-            start = Date(20, task.startAt);
-            Caption("截止时间（北京时间）", 247, 274);
-            end = Date(247, task.endAt);
+            priority = Number(1, 5, task.priority <= 0 ? 3 : task.priority);
+            progress = Number(0, 100, task.progress);
+            start = Date(task.startAt, 0);
+            end = Date(task.endAt, 1);
+            showProgress = new CheckBox { Text = "在任务卡片显示进度条", Checked = task.showProgress, AutoSize = true, Font = textFont, ForeColor = Visual.Ink };
+            reminder = new CheckBox { Text = "截止前 30 分钟提醒", Checked = task.remind, AutoSize = true, Font = textFont, ForeColor = Visual.Ink };
 
-            Caption("进度（%）", 20, 342);
-            progress = Number(20, 366, 107, 0, 100, task.progress);
-            showProgress = new CheckBox { Bounds = Visual.Rect(147, 365, 129, 32), Text = "显示进度条", Checked = task.showProgress };
-            reminder = new CheckBox { Bounds = Visual.Rect(275, 365, 185, 32), Text = "提前 30 分钟提醒", Checked = task.remind };
-            error = new Label { Bounds = Visual.Rect(20, 418, 438, 40), Font = captionFont, ForeColor = Visual.Accent[0] };
-            var cancel = Button("取消", 286, DialogResult.Cancel);
-            var save = Button("保存", 375, DialogResult.None);
-            save.ForeColor = Color.White;
-            save.BackColor = Visual.Blue;
+            AddField("任务标题", title, new Rectangle(0, 0, width, 74));
+            AddField("备注", note, new Rectangle(0, 86, width, 150), 35, 99);
+            AddField("所属象限", quadrant, new Rectangle(0, 248, half, 76));
+            AddField("优先级（星级）", priority, new Rectangle(half + 12, 248, half, 76));
+            AddField("开始时间（北京时间）", start, new Rectangle(0, 336, half, 76));
+            AddField("截止时间（北京时间）", end, new Rectangle(half + 12, 336, half, 76));
+            AddField("长期任务进度", progress, new Rectangle(0, 424, half, 76));
+            AddOption(showProgress, new Rectangle(half + 12, 424, half, 76));
+            AddOption(reminder, new Rectangle(0, 512, width, 64));
+            fields.AutoScrollMinSize = Visual.Size(width, 590);
+
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = Visual.Px(66), BackColor = Visual.Canvas };
+            error = new Label { Bounds = Visual.Rect(18, 7, 295, 45), Font = captionFont, ForeColor = Visual.Accent[0], TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            var cancel = Button("取消", 354, DialogResult.Cancel, false);
+            var save = Button("保存任务", 437, DialogResult.None, true);
+            save.Width = Visual.Px(98);
             save.Click += (sender, e) => SaveChanges();
-            Controls.AddRange(new Control[] { title, note, quadrant, priority, start, end, progress, showProgress, reminder, error, cancel, save });
+            footer.Controls.AddRange(new Control[] { error, cancel, save });
+            Controls.AddRange(new Control[] { heading, subtitle, fields, footer });
             CancelButton = cancel;
             AcceptButton = save;
             Shown += (sender, e) => { title.Focus(); title.SelectionStart = title.TextLength; };
         }
 
-        private void Caption(string value, int x, int y)
+        private void AddField(string label, Control editor, Rectangle box, int editorTop = 34, int editorHeight = 30)
         {
-            Controls.Add(new Label { Bounds = Visual.Rect(x, y, 209, 22), Font = captionFont, ForeColor = Visual.Muted, Text = value });
+            var card = new Panel { Bounds = Visual.Rect(box.X, box.Y, box.Width, box.Height), BackColor = Visual.White };
+            Visual.Clip(card, 12);
+            card.Controls.Add(new Label { Bounds = Visual.Rect(13, 8, box.Width - 26, 20), Font = captionFont, ForeColor = Visual.Muted, Text = label });
+            editor.Bounds = Visual.Rect(13, editorTop, box.Width - 26, editorHeight);
+            card.Controls.Add(editor);
+            fields.Controls.Add(card);
         }
 
-        private static NumericUpDown Number(int x, int y, int width, int minimum, int maximum, int value)
+        private void AddOption(CheckBox option, Rectangle box)
         {
-            return new NumericUpDown { Bounds = Visual.Rect(x, y, width, 36), Minimum = minimum, Maximum = maximum, Value = Math.Max(minimum, Math.Min(maximum, value)) };
+            var card = new Panel { Bounds = Visual.Rect(box.X, box.Y, box.Width, box.Height), BackColor = Visual.White };
+            Visual.Clip(card, 12);
+            option.Location = new Point(Visual.Px(14), Math.Max(0, (Visual.Px(box.Height) - option.PreferredSize.Height) / 2));
+            card.Controls.Add(option);
+            fields.Controls.Add(card);
         }
 
-        private static DateTimePicker Date(int x, string stored)
+        private NumericUpDown Number(int minimum, int maximum, int value)
         {
-            var input = new DateTimePicker { Bounds = Visual.Rect(x, 300, 208, 36), Format = DateTimePickerFormat.Custom,
-                CustomFormat = "yyyy-MM-dd  HH:mm", ShowCheckBox = true };
+            return new NumericUpDown { Minimum = minimum, Maximum = maximum, Value = Math.Max(minimum, Math.Min(maximum, value)), Font = textFont, BorderStyle = BorderStyle.FixedSingle };
+        }
+
+        private DateTimePicker Date(string stored, int column)
+        {
+            var input = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd  HH:mm", ShowCheckBox = true, Font = Visual.Font(12) };
             DateTime value;
             if (DateTime.TryParseExact(stored, Minute, CultureInfo.InvariantCulture, DateTimeStyles.None, out value) && value >= input.MinDate && value <= input.MaxDate)
             {
@@ -86,7 +115,7 @@ namespace ResearchWorkbench
             }
             else
             {
-                input.Value = DateTime.UtcNow.AddHours(8);
+                input.Value = DateTime.Now;
                 input.Checked = false;
             }
             return input;
@@ -97,12 +126,13 @@ namespace ResearchWorkbench
             return input.Checked ? input.Value.ToString(Minute, CultureInfo.InvariantCulture) : "";
         }
 
-        private static Button Button(string text, int left, DialogResult result)
+        private Button Button(string text, int x, DialogResult result, bool primary)
         {
-            var button = new Button { Bounds = Visual.Rect(left, 480, 83, 37), Text = text, FlatStyle = FlatStyle.Flat,
-                BackColor = Color.White, DialogResult = result };
+            var button = new Button { Bounds = Visual.Rect(x, 13, primary ? 98 : 72, 38), Text = text,
+                Font = captionFont, FlatStyle = FlatStyle.Flat, ForeColor = primary ? Color.White : Visual.Ink,
+                BackColor = primary ? Visual.Blue : Visual.White, DialogResult = result, Cursor = Cursors.Hand };
             button.FlatAppearance.BorderSize = 0;
-            Visual.Clip(button, 10);
+            Visual.Clip(button, 12);
             return button;
         }
 
@@ -118,10 +148,10 @@ namespace ResearchWorkbench
                 return;
             }
             Changes = new Dictionary<string, object>();
-            Add("title", task.title, name);
+            Add("title", task.title ?? "", name);
             Add("note", task.note ?? "", note.Text.Trim());
             Add("quadrant", task.quadrant, Visual.Keys[quadrant.SelectedIndex]);
-            Add("priority", task.priority, (int)priority.Value);
+            Add("priority", task.priority <= 0 ? 3 : task.priority, (int)priority.Value);
             Add("startAt", task.startAt ?? "", starts);
             Add("endAt", task.endAt ?? "", ends);
             Add("progress", task.progress, (int)progress.Value);
@@ -132,13 +162,13 @@ namespace ResearchWorkbench
 
         private void Add<T>(string key, T before, T after)
         {
-            if (!EqualityComparer<T>.Default.Equals(before, after)) Changes[key] = after;
+            if (creating || !EqualityComparer<T>.Default.Equals(before, after)) Changes[key] = after;
         }
 
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (disposing) { textFont.Dispose(); captionFont.Dispose(); }
+            if (disposing) { textFont.Dispose(); captionFont.Dispose(); headingFont.Dispose(); }
         }
     }
 }
